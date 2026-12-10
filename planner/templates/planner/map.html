@@ -51,7 +51,7 @@
      ["Stops", plan.summary.stop_count], ["Cheapest possible", `$${plan.summary.cheapest_possible_cost}`]]
       .forEach(([name, value]) => { const d = el("div", name); d.prepend(el("b", value)); totals.append(d); });
 
-    const map = L.map("map");
+    const map = L.map("map", { zoomSnap: 0.25 });
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 18, attribution: "&copy; OpenStreetMap contributors",
     }).addTo(map);

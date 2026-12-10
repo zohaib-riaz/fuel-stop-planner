@@ -70,6 +70,11 @@ Response, trimmed:
 
 Other endpoints: `GET /api/v1/plans/<plan_id>/`, `GET /plans/<plan_id>/map/` and `GET /health/`.
 
+`route.map_url` opens a Leaflet map of the stored plan: the route, each fuel stop and the cost
+summary. Clicking a stop in the list zooms to it.
+
+![Chicago, IL to Houston, TX: route, two fuel stops and the cost summary](docs/map-chicago-houston.png)
+
 Errors use one shape, `{"error": {"code": "...", "message": "..."}}`:
 
 | Status | Code | When |
