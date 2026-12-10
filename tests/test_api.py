@@ -27,7 +27,7 @@ def test_plan_chicago_houston(client, stations, osrm):
     assert summary["stop_count"] == sum(s["type"] == "station" for s in stops)
     assert Decimal(summary["cheapest_possible_cost"]) <= Decimal(summary["total_cost"])
     assert sum(Decimal(s["cost"]) for s in stops) == Decimal(summary["total_cost"])
-    assert stops[0]["type"] in ("start", "station")
+    assert stops[0]["type"] == "start" and stops[0]["route_mile"] == 0
     assert body["meta"]["routing_calls"] == 1 and body["meta"]["cached"] is False
     assert set(body["meta"]["timings_ms"]) == {"routing", "planning"}
     assert route["geometry"]["type"] == "LineString"
@@ -69,10 +69,18 @@ def test_get_plan_by_id(client, stations, osrm):
     assert client.get(f"{URL}nope/").json()["error"]["code"] == "not_found"
 
 
-def test_stored_plan_survives_without_cache(client, stations, osrm):
+def test_stored_plan_is_served_from_the_database_alone(client, stations, osrm):
+    from django.core.cache import cache
+
+    from fueldata.models import _arrays_for
+
     plan_id = post(client, TRIP).json()["plan_id"]
     assert TripPlan.objects.filter(id=plan_id).exists()
+    cache.clear()
+    _arrays_for.cache_clear()
+    osrm.exc = requests.Timeout()
     assert client.get(f"{URL}{plan_id}/").status_code == 200
+    assert post(client, TRIP).json()["meta"]["cached"] is True
 
 
 @pytest.mark.parametrize(
@@ -322,3 +330,36 @@ def test_floor_is_never_above_the_plan_it_is_shown_with():
 
     assert floor_total(fuel_plan(56.46, 56.46), fuel_plan(112.93)) == Decimal("112.92")
     assert floor_total(fuel_plan(120.0), fuel_plan(112.93)) == Decimal("112.93")
+
+
+def test_penalties_that_print_alike_get_their_own_plans(client, stations, osrm):
+    first = post(client, {**TRIP, "stop_penalty": 12.3456789}).json()
+    second = post(client, {**TRIP, "stop_penalty": 12.34571}).json()
+    assert first["plan_id"] != second["plan_id"]
+    assert second["summary"]["stop_penalty"] == 12.34571
+
+
+def test_no_stations_loaded_is_a_server_problem(client, stations, osrm):
+    from fueldata.models import Station, _arrays_for
+
+    Station.objects.all().delete()
+    _arrays_for.cache_clear()
+    try:
+        r = post(client, TRIP)
+    finally:
+        _arrays_for.cache_clear()
+    assert r.status_code == 503 and r.json()["error"]["code"] == "no_station_data"
+    assert osrm.calls == 0
+
+
+def test_health_check_host_is_always_allowed(monkeypatch):
+    from importlib import reload
+
+    from fuelplanner import settings as project_settings
+
+    monkeypatch.setenv("ALLOWED_HOSTS", "api.example.com")
+    try:
+        assert reload(project_settings).ALLOWED_HOSTS == ["api.example.com", "127.0.0.1"]
+    finally:
+        monkeypatch.undo()
+        reload(project_settings)

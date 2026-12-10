@@ -12,6 +12,8 @@ def env_bool(name, default=False):
 DEBUG = env_bool("DEBUG")
 SECRET_KEY = os.environ.get("SECRET_KEY", "insecure-local-key")
 ALLOWED_HOSTS = os.environ.get("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+if "127.0.0.1" not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append("127.0.0.1")  # the container health check calls this address
 
 INSTALLED_APPS = [
     "django.contrib.contenttypes",
