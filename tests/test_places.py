@@ -72,10 +72,10 @@ def test_consolidated_prefix_does_not_shadow_real_town(places, text, expected):
 
 
 def test_same_name_far_apart_is_not_guessed(places):
-    assert places.find("Liberty", "PA") is None
-    assert places.find("Newburg", "PA") is None
+    assert places.find("Lakeview", "AL") is None
+    assert places.find("Mount Olive", "AL") is None
     with pytest.raises(LocationError, match="several places"):
-        places.lookup("Liberty, PA")
+        places.lookup("Lakeview, AL")
 
 
 @pytest.mark.parametrize(
@@ -129,3 +129,31 @@ def test_huge_integer_coordinate_is_a_location_error(lat):
 )
 def test_trailing_country_is_ignored(places, text):
     assert places.lookup(text) == places.lookup("Chicago, IL")
+
+
+@pytest.mark.parametrize(
+    "city,state",
+    [
+        ("Casco", "MI"),
+        ("Fairfield", "NJ"),
+        ("Lewis", "NY"),
+        ("Liberty", "PA"),
+        ("Monroe Township", "NJ"),
+        ("Newburg", "PA"),
+        ("Taylor", "MO"),
+        ("Wilmington", "IL"),
+    ],
+)
+def test_alias_settles_a_name_shared_by_far_apart_places(places, city, state):
+    # Each alias was checked against the station's highway exit in the price CSV.
+    alias = next(
+        (float(r["lat"]), float(r["lng"]))
+        for r in csv.DictReader(open(settings.DATA_DIR / "place_aliases.csv"))
+        if normalize_name(r["city"]) == normalize_name(city) and r["state"] == state
+    )
+    assert places.find(city, state) == pytest.approx(alias, abs=1e-6)
+
+
+def test_bare_name_prefers_the_city_over_a_census_place_elsewhere(places):
+    lat, lng = places.lookup("New York")
+    assert lat == pytest.approx(40.7, abs=0.2) and lng == pytest.approx(-74.0, abs=0.2)
