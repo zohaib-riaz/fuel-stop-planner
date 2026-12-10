@@ -39,38 +39,42 @@ Import `postman/fuel-stop-planner.postman_collection.json` and run the requests.
 `POST /api/v1/plans/` (or `GET` with the same fields as query parameters)
 
 ```json
-{"origin": "Chicago, IL", "destination": "Houston, TX", "stop_penalty": 10}
+{"origin": "Chicago, IL", "destination": "Houston, TX"}
 ```
 
 `origin` and `destination` accept `"City, ST"`, `"City, State"` (a trailing `, USA` is fine), `"lat,lng"` or
 `{"lat": .., "lng": ..}` (the object form is POST only). State names and case don't matter:
 `"chicago, illinois"` is the same trip. `stop_penalty` is optional (dollars, 0 to 100,
-default 10), see below.
+default 0, which gives the cheapest fuel plan), see below.
 
 Response, trimmed (stops also carry `opis_id` and `location`):
 
 ```json
 {
-  "plan_id": "b4c04792...",
+  "plan_id": "238bfc7c...",
   "origin": "Chicago, IL",
   "destination": "Houston, TX",
   "route": {
     "distance_miles": 1083.1,
     "duration_hours": 19.82,
     "geometry": {"type": "LineString", "coordinates": [[-87.68, 41.84], "..."]},
-    "map_url": "http://localhost:8000/plans/b4c04792.../map/"
+    "map_url": "http://localhost:8000/plans/238bfc7c.../map/"
   },
   "fuel_stops": [
-    {"type": "start", "route_mile": 0, "price_per_gallon": "3.079", "gallons": 31.31, "cost": "96.40",
+    {"type": "start", "route_mile": 0, "price_per_gallon": "3.079", "gallons": 8.24, "cost": "25.37",
      "priced_from": {"name": "QUIKTRIP #7205", "city": "Lansing", "state": "IL", "distance_miles": 20.1,
                      "estimated": false}},
+    {"type": "station", "name": "FREDS FUEL AND FOOD #2", "city": "Gilman", "state": "IL",
+     "route_mile": 82.3, "detour_miles": 0.3, "price_per_gallon": "3.049", "gallons": 23.07, "cost": "70.33"},
     {"type": "station", "name": "HUCKS FOOD & FUEL #379", "city": "Marion", "state": "IL",
-     "route_mile": 313.0, "detour_miles": 1.0, "price_per_gallon": "2.929", "gallons": 47.52, "cost": "139.18"},
+     "route_mile": 313.0, "detour_miles": 1.0, "price_per_gallon": "2.929", "gallons": 47.52, "cost": "139.19"},
     {"type": "station", "name": "RACETRAC #2641", "city": "Texarkana", "state": "TX",
-     "route_mile": 788.2, "detour_miles": 0.5, "price_per_gallon": "2.857", "gallons": 29.48, "cost": "84.24"}
+     "route_mile": 788.2, "detour_miles": 0.5, "price_per_gallon": "2.857", "gallons": 7.2, "cost": "20.56"},
+    {"type": "station", "name": "CEFCO #1117", "city": "Marshall", "state": "TX",
+     "route_mile": 860.1, "detour_miles": 0.2, "price_per_gallon": "2.832", "gallons": 22.29, "cost": "63.13"}
   ],
-  "summary": {"total_gallons": 108.31, "total_cost": "319.82", "cheapest_possible_cost": "317.75",
-              "stop_count": 2, "mpg": 10.0, "tank_range_miles": 500},
+  "summary": {"total_gallons": 108.31, "total_cost": "318.58", "cheapest_possible_cost": "317.75",
+              "stop_count": 4, "stop_penalty": 0.0, "mpg": 10.0, "tank_range_miles": 500},
   "meta": {"routing_calls": 1, "cached": false, "elapsed_ms": 1059.0,
            "timings_ms": {"routing": 988.2, "planning": 62.3}}
 }
@@ -81,7 +85,7 @@ Other endpoints: `GET /api/v1/plans/<plan_id>/`, `GET /plans/<plan_id>/map/` and
 `route.map_url` opens a Leaflet map of the stored plan: the route, each fuel stop and the cost
 summary. Clicking a stop in the list zooms to it.
 
-![Chicago, IL to Houston, TX: route, two fuel stops and the cost summary](docs/map-chicago-houston.png)
+![Chicago, IL to Houston, TX: route, four fuel stops and the cost summary](docs/map-chicago-houston.png)
 
 Errors use one shape, `{"error": {"code": "...", "message": "..."}}`:
 
@@ -138,10 +142,14 @@ way to finish with the tank never empty or over capacity, counting each stop's f
 reserve so rounding can't leave the tank empty or overfill it; in practice a leg of up to 499.9
 miles is planned, and the cost is within about a cent per stop of the exact optimum.
 
-`cheapest_possible_cost` is the floor: the same search with no stop penalty and no detour cost,
-so it is the least the fuel itself can cost on this route. With `stop_penalty` 0 the plan can sit
-slightly above it, because detours still count (Atlanta to Denver: $401.11 against $400.65). The
-default of $10 trades a few dollars for not stopping every 80 miles to top up. Planning takes
+By default (`stop_penalty` 0) the plan is the cheapest way to fuel the trip, counting the fuel
+burned driving off the road to each station. `cheapest_possible_cost` is the floor: the same
+search with no detour cost either, so it is the least the fuel itself could cost on this route,
+and the plan sits a little above it (Chicago to Houston: $318.58 against $317.75).
+
+Cheapest can mean a stop every 200 to 300 miles to top up. A driver who would rather stop less
+can set `stop_penalty`, a dollar cost per stop: Atlanta to Denver is 5 stops for $401.11 at 0
+and 2 stops for $421.53 at 25. Planning takes
 about 60 ms for 1,000 miles and 165 ms for 3,000 miles after the routing call.
 
 ## Assumptions
@@ -171,9 +179,9 @@ On a laptop, against the public OSRM server:
 
 | Trip | Miles | Stops | Fuel cost | New plan (OSRM + planning) | Repeat | Gzipped size |
 |---|---|---|---|---|---|---|
-| Chicago to Houston | 1,083 | 2 | $319.82 | 1.06 s (0.99 + 0.06) | 3 ms | 3.9 KB |
-| New York to Los Angeles | 2,811 | 6 | $860.60 | 1.41 s (1.25 + 0.15) | 5 ms | 11 KB |
-| Boston to San Diego | 3,050 | 7 | $967.10 | 1.32 s (1.15 + 0.16) | 6 ms | 12 KB |
+| Chicago to Houston | 1,083 | 4 | $318.58 | 1.06 s (0.99 + 0.06) | 3 ms | 4 KB |
+| New York to Los Angeles | 2,811 | 9 | $857.17 | 1.41 s (1.25 + 0.15) | 5 ms | 11 KB |
+| Boston to San Diego | 3,050 | 13 | $955.64 | 1.32 s (1.15 + 0.16) | 6 ms | 13 KB |
 
 Almost all of the first-call time is the OSRM request, which varied between 0.7 and 2.9 s
 across runs on the public server. OSRM can also return a slightly different route over time,
@@ -206,16 +214,16 @@ With the server running, send these from Postman (all are in the collection) or 
 
 | # | Request | Expected |
 |---|---|---|
-| 1 | `Chicago, IL` to `Houston, TX` | 200, 1,083 mi, 2 stops (Marion IL, Texarkana TX), $319.82, `routing_calls: 1` |
+| 1 | `Chicago, IL` to `Houston, TX` | 200, 1,083 mi, 4 stops (Gilman IL, Marion IL, Texarkana TX, Marshall TX), $318.58, `routing_calls: 1` |
 | 2 | The same request again | 200, same `plan_id`, `routing_calls: 0`, a few ms |
 | 3 | `GET /api/v1/plans/?origin=Chicago, IL&destination=Houston, TX` | 200, same plan as 1 |
 | 4 | `chicago, illinois` to `Houston, Texas`, or `Chicago, IL, USA` | 200, same plan as 1 |
 | 5 | `{"lat": 41.8781, "lng": -87.6298}` to `"29.7604,-95.3698"` | 200, coordinates work like city names |
 | 6 | `Miami, FL` to `Orlando, FL` (232 mi) | 200, 0 stops, fuel bought at the start only |
-| 7 | `New York, NY` to `Los Angeles, CA` | 200, 6 stops, every leg under 500 mi |
+| 7 | `New York, NY` to `Los Angeles, CA` | 200, 9 stops, $857.17, every leg under 500 mi |
 | 8 | `Los Angeles, CA` to `New York, NY` | 200, `priced_from.estimated: true` (few CA stations) |
-| 9 | `Atlanta, GA` to `Denver, CO`, `stop_penalty` 0, then 25 | 5 stops $401.11, then 2 stops $421.53; the second makes no routing call |
-| 10 | `Washington, DC` to `Richmond, VA` | 200, priced from a Maryland station |
+| 9 | `Atlanta, GA` to `Denver, CO`, then again with `stop_penalty` 25 | 5 stops $401.11, then 2 stops $421.53; the second makes no routing call |
+| 10 | `Washington, DC` to `Richmond, VA` | 200, start priced from a Maryland station |
 | 11 | `Portland, OR` to `Phoenix, AZ` | 422 `no_fuel_coverage`, names the miles with no station |
 | 12 | `Honolulu, HI` to `Pearl City, HI` | 422 `no_fuel_coverage`, no routing call |
 | 13 | `Springfield` to `Houston, TX` | 400 `ambiguous_location`, lists the states |
@@ -226,7 +234,7 @@ With the server running, send these from Postman (all are in the collection) or 
 | 18 | Body `{bad` | 400 `parse_error` |
 | 19 | Form-encoded body | 415 `unsupported_media_type` |
 | 20 | `GET /api/v1/plans/doesnotexist/` | 404 `not_found` |
-| 21 | Open `route.map_url` from case 1 | Map with the route and orange markers at the start and both stops |
+| 21 | Open `route.map_url` from case 1 | Map with the route and orange markers at the start and all four stops |
 | 22 | `GET /health/` | `{"status": "ok", "stations": 6616}` |
 | 23 | More than 60 plan requests in a minute from one IP | 429 `throttled` with `Retry-After` |
 

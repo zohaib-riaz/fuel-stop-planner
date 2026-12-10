@@ -8,7 +8,7 @@ services:
       SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
       OSRM_URL: ${OSRM_URL:-https://router.project-osrm.org}
-      STOP_PENALTY_USD: ${STOP_PENALTY_USD:-10}
+      STOP_PENALTY_USD: ${STOP_PENALTY_USD:-0}
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-3}
     volumes:
       - plans:/app/var

@@ -140,3 +140,13 @@ def test_map_page_draws_the_route_and_every_stop(client, stations, osrm):
     for stop in body["fuel_stops"]:
         if stop["type"] == "station":
             assert stop["name"].replace("&", "\\u0026") in html
+
+
+def test_default_plan_is_the_cheapest_fuel_plan(client, stations, osrm):
+    default = plan(client)
+    explicit = plan(client, stop_penalty=0)
+    assert default["summary"]["stop_penalty"] == 0
+    assert default["plan_id"] == explicit["plan_id"]
+    assert Decimal(default["summary"]["total_cost"]) <= Decimal(
+        plan(client, stop_penalty=10)["summary"]["total_cost"]
+    )

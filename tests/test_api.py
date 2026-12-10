@@ -310,3 +310,15 @@ def test_plan_requests_are_rate_limited(client, stations, osrm, settings):
     r = post(client, TRIP)
     assert r.json()["error"]["code"] == "throttled" and "Retry-After" in r
     assert client.get("/health/").status_code == 200
+
+
+def test_floor_is_never_above_the_plan_it_is_shown_with():
+    from planner.optimizer import FuelPlan, Node, Purchase
+    from planner.service import floor_total
+
+    def fuel_plan(*costs):
+        node = Node(0, 3.0, 0)
+        return FuelPlan([Purchase(node, c / 3, c) for c in costs], 0, sum(costs))
+
+    assert floor_total(fuel_plan(56.46, 56.46), fuel_plan(112.93)) == Decimal("112.92")
+    assert floor_total(fuel_plan(120.0), fuel_plan(112.93)) == Decimal("112.93")

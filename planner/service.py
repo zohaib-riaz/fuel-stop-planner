@@ -14,7 +14,7 @@ from planner.models import TripPlan
 from planner.optimizer import InfeasibleRoute, Node, optimize
 from planner.routing import route_between
 
-PLAN_FORMAT = "3"
+PLAN_FORMAT = "4"
 START_WINDOW_MILES = 15
 START_MAX_DISTANCE_MILES = 75
 
@@ -31,6 +31,11 @@ def display_name(raw, point):
 
 def plan_total(plan):
     return sum((money(p.cost) for p in plan.purchases), Decimal("0.00"))
+
+
+def floor_total(plan, cheapest):
+    # Both are rounded per stop, so the floor can land a cent above a plan that is just as cheap.
+    return min(plan_total(cheapest), plan_total(plan))
 
 
 def plan_key(origin, destination, stop_penalty, version):
@@ -112,7 +117,7 @@ def build_plan(origin, destination, stop_penalty):
         },
         **_fuel_section(plan, stations, start_at, stop_penalty),
     }
-    body["summary"]["cheapest_possible_cost"] = str(plan_total(cheapest))
+    body["summary"]["cheapest_possible_cost"] = str(floor_total(plan, cheapest))
     TripPlan.objects.update_or_create(
         id=key,
         defaults={
