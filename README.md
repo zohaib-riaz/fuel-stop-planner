@@ -18,12 +18,14 @@ python manage.py import_fuel_prices
 python manage.py runserver
 ```
 
-Or with Docker (runs migrations and the import on start):
+Or with Docker. Migrations and the price import run on start, and stored plans live in a
+volume so they survive restarts:
 
 ```bash
-docker build -t fuel-stop-planner .
-docker run --rm -p 8000:8000 fuel-stop-planner
+docker compose up --build
 ```
+
+Without Compose: `docker build -t fuel-stop-planner . && docker run --rm -p 8000:8000 fuel-stop-planner`.
 
 Import `postman/fuel-stop-planner.postman_collection.json` and run the requests against
 `http://localhost:8000`.
