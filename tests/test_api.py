@@ -1,0 +1,148 @@
+import gzip
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+import requests
+from django.conf import settings
+from django.core.management import call_command
+
+from planner.models import TripPlan
+
+URL = "/api/v1/plans/"
+TRIP = {"origin": "Chicago, IL", "destination": "Houston, TX"}
+
+
+def post(client, body):
+    return client.post(URL, body, content_type="application/json")
+
+
+def test_plan_chicago_houston(client, stations, osrm):
+    r = post(client, TRIP)
+    assert r.status_code == 200, r.content
+    body = r.json()
+    route, summary, stops = body["route"], body["summary"], body["fuel_stops"]
+    assert summary["total_gallons"] == pytest.approx(route["distance_miles"] / 10, abs=0.02)
+    assert 2 <= summary["stop_count"] <= 6
+    assert summary["stop_count"] == sum(s["type"] == "station" for s in stops)
+    assert Decimal(summary["cheapest_possible_cost"]) <= Decimal(summary["total_cost"])
+    assert sum(Decimal(s["cost"]) for s in stops) == Decimal(summary["total_cost"])
+    assert stops[0]["type"] in ("start", "station")
+    assert body["meta"]["routing_calls"] == 1 and body["meta"]["cached"] is False
+    assert set(body["meta"]["timings_ms"]) == {"routing", "planning"}
+    assert route["geometry"]["type"] == "LineString"
+    assert 10 < len(route["geometry"]["coordinates"]) < 2000
+    assert route["map_url"].endswith(f"/plans/{body['plan_id']}/map/")
+    assert osrm.calls == 1
+
+
+def test_start_fill_names_its_price_source(client, stations, osrm):
+    stops = post(client, TRIP).json()["fuel_stops"]
+    start = [s for s in stops if s["type"] == "start"]
+    if start:
+        assert start[0]["priced_from"]["name"] and start[0]["route_mile"] == 0
+
+
+def test_repeat_and_get_form_use_stored_plan(client, stations, osrm):
+    first = post(client, TRIP).json()
+    again = post(client, TRIP).json()
+    via_get = client.get(URL, {"origin": "chicago il", "destination": "Houston, Texas"}).json()
+    for body in (again, via_get):
+        assert body["plan_id"] == first["plan_id"]
+        assert body["meta"]["routing_calls"] == 0 and body["meta"]["cached"] is True
+    assert osrm.calls == 1
+
+
+def test_price_reload_invalidates_stored_plans(client, stations, osrm, tmp_path):
+    first = post(client, TRIP).json()
+    bought = first["fuel_stops"][-1]["opis_id"]
+    csv = Path(settings.DATA_DIR / "fuel-prices-for-be-assessment.csv").read_text().splitlines()
+    edited = [
+        ln if not ln.startswith(f"{bought},") else ln.rsplit(",", 1)[0] + ",9.999" for ln in csv
+    ]
+    path = tmp_path / "prices.csv"
+    path.write_text("\n".join(edited) + "\n")
+    call_command("import_fuel_prices", str(path), verbosity=0)
+    second = post(client, TRIP).json()
+    assert second["plan_id"] != first["plan_id"]
+    assert second["meta"]["routing_calls"] == 1 and osrm.calls == 2
+    assert bought not in [s.get("opis_id") for s in second["fuel_stops"]]
+
+
+def test_get_plan_by_id(client, stations, osrm):
+    plan_id = post(client, TRIP).json()["plan_id"]
+    r = client.get(f"{URL}{plan_id}/")
+    assert r.status_code == 200 and r.json()["plan_id"] == plan_id
+    assert client.get(f"{URL}nope/").json()["error"]["code"] == "not_found"
+
+
+def test_stored_plan_survives_without_cache(client, stations, osrm):
+    plan_id = post(client, TRIP).json()["plan_id"]
+    assert TripPlan.objects.filter(id=plan_id).exists()
+    assert client.get(f"{URL}{plan_id}/").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "body,code",
+    [
+        ({"origin": "Chicago, IL"}, "invalid_input"),
+        ({"origin": "Springfield", "destination": "Chicago, IL"}, "ambiguous_location"),
+        ({"origin": "Toronto, ON", "destination": "Chicago, IL"}, "unknown_location"),
+        ({"origin": "43.65,-79.38", "destination": "Chicago, IL"}, "unknown_location"),
+        ({"origin": "Chicago, IL", "destination": "chicago, illinois"}, "same_location"),
+        ({**TRIP, "stop_penalty": 500}, "invalid_input"),
+    ],
+)
+def test_bad_input(client, stations, osrm, body, code):
+    r = post(client, body)
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == code
+    assert osrm.calls == 0
+
+
+def test_ambiguous_lists_states(client, stations, osrm):
+    msg = post(client, {"origin": "Springfield", "destination": "Chicago, IL"}).json()["error"]
+    assert "IL" in msg["message"] and "MO" in msg["message"]
+
+
+def test_no_route(client, stations, osrm):
+    osrm.status, osrm.body = 400, {"code": "NoRoute"}
+    r = post(client, TRIP)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "no_route"
+
+
+def test_routing_down(client, stations, osrm):
+    osrm.exc = requests.Timeout()
+    r = post(client, TRIP)
+    assert r.status_code == 502 and r.json()["error"]["code"] == "routing_unavailable"
+
+
+def test_no_stations_near_start(client, stations, osrm):
+    osrm.body = {
+        "code": "Ok",
+        "routes": [{"distance": 20000, "duration": 1500, "geometry": {
+            "type": "LineString", "coordinates": [[-157.858, 21.307], [-157.97, 21.39]]}}],
+    }  # fmt: skip
+    r = post(client, {"origin": "Honolulu, HI", "destination": "21.39,-157.97"})
+    assert r.status_code == 422
+    assert r.json()["error"]["code"] == "no_fuel_coverage"
+    assert "75" in r.json()["error"]["message"]
+
+
+def test_gap_over_range(client, db, osrm, tmp_path):
+    path = tmp_path / "two.csv"
+    path.write_text(
+        "OPIS Truckstop ID,Truckstop Name,Address,City,State,Rack ID,Retail Price\n"
+        "1,A,X,Chicago,IL,1,3.1\n2,B,Y,Houston,TX,1,2.9\n"
+    )
+    call_command("import_fuel_prices", str(path), verbosity=0)
+    r = post(client, TRIP)
+    assert r.status_code == 422
+    err = r.json()["error"]
+    assert err["code"] == "no_fuel_coverage" and "mile 0" in err["message"]
+
+
+def test_gzip(client, stations, osrm):
+    r = client.post(URL, TRIP, content_type="application/json", HTTP_ACCEPT_ENCODING="gzip")
+    assert r["Content-Encoding"] == "gzip"
+    assert b"plan_id" in gzip.decompress(r.content)

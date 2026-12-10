@@ -1,9 +1,52 @@
 from django.http import JsonResponse
+from django.shortcuts import render
+from rest_framework.exceptions import NotFound
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from fueldata.models import Station
+from planner.serializers import PlanRequestSerializer
+from planner.service import build_plan, get_plan
 
 
 def health(request):
-    return JsonResponse(
-        {"status": "ok", "stations": Station.objects.filter(lat__isnull=False).count()}
-    )
+    located = Station.objects.filter(lat__isnull=False).count()
+    return JsonResponse({"status": "ok", "stations": located})
+
+
+def with_map_url(request, body):
+    route = {
+        **body["route"],
+        "map_url": request.build_absolute_uri(f"/plans/{body['plan_id']}/map/"),
+    }
+    return {**body, "route": route}
+
+
+class PlanView(APIView):
+    def get(self, request):
+        return self._plan(request, request.query_params.dict())
+
+    def post(self, request):
+        return self._plan(request, request.data)
+
+    def _plan(self, request, data):
+        s = PlanRequestSerializer(data=data)
+        s.is_valid(raise_exception=True)
+        body = build_plan(**s.validated_data)
+        return Response(with_map_url(request, body))
+
+
+class PlanDetailView(APIView):
+    def get(self, request, plan_id):
+        body = get_plan(plan_id)
+        if body is None:
+            raise NotFound("No plan with that id.")
+        return Response(with_map_url(request, body))
+
+
+def plan_map(request, plan_id):
+    body = get_plan(plan_id)
+    if body is None:
+        return render(request, "planner/map.html", {"title": "Plan not found"}, status=404)
+    title = f"{body['origin']} to {body['destination']}"
+    return render(request, "planner/map.html", {"plan": body, "title": title})
