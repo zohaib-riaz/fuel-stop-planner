@@ -36,13 +36,6 @@ def test_plan_chicago_houston(client, stations, osrm):
     assert osrm.calls == 1
 
 
-def test_start_fill_names_its_price_source(client, stations, osrm):
-    stops = post(client, TRIP).json()["fuel_stops"]
-    start = [s for s in stops if s["type"] == "start"]
-    if start:
-        assert start[0]["priced_from"]["name"] and start[0]["route_mile"] == 0
-
-
 def test_repeat_and_get_form_use_stored_plan(client, stations, osrm):
     first = post(client, TRIP).json()
     again = post(client, TRIP).json()
@@ -134,7 +127,7 @@ def test_no_stations_near_start(client, stations, osrm):
     r = post(client, {"origin": "Honolulu, HI", "destination": "21.39,-157.97"})
     assert r.status_code == 422
     assert r.json()["error"]["code"] == "no_fuel_coverage"
-    assert "75" in r.json()["error"]["message"]
+    assert "500 miles" in r.json()["error"]["message"]
 
 
 def test_gap_over_range(client, db, osrm, tmp_path):
@@ -221,3 +214,74 @@ def test_total_gallons_is_distance_over_mpg(client, stations, osrm, stretch):
     body = post(client, TRIP).json()
     miles = osrm.body["routes"][0]["distance"] / 1609.344
     assert body["summary"]["total_gallons"] == round(miles / 10, 2)
+
+
+LA_TO_PHOENIX = {
+    "code": "Ok",
+    "routes": [
+        {
+            "distance": 373 * 1609.344,
+            "duration": 20000,
+            "geometry": {
+                "type": "LineString",
+                "coordinates": [[-118.24, 34.05], [-116.5, 34.3], [-114.6, 34.8], [-112.07, 33.45]],
+            },
+        }
+    ],
+}
+
+
+def test_start_far_from_any_station_is_estimated_not_refused(client, stations, osrm):
+    osrm.body = LA_TO_PHOENIX
+    r = post(client, {"origin": "Los Angeles, CA", "destination": "Phoenix, AZ"})
+    assert r.status_code == 200, r.content
+    start = r.json()["fuel_stops"][0]
+    assert start["type"] == "start"
+    assert start["priced_from"]["estimated"] is True
+    assert start["priced_from"]["distance_miles"] > 75
+
+
+def test_start_near_station_is_not_estimated(client, stations, osrm):
+    start = post(client, TRIP).json()["fuel_stops"][0]
+    assert start["type"] == "start" and start["priced_from"]["estimated"] is False
+
+
+def test_no_fuel_anywhere_near_start_skips_routing(client, stations, osrm):
+    r = post(client, {"origin": "Honolulu, HI", "destination": "Pearl City, HI"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "no_fuel_coverage"
+    assert osrm.calls == 0
+
+
+def test_cached_plan_echoes_this_callers_input(client, stations, osrm):
+    post(client, {"origin": "chicago   il", "destination": "Houston, TX"})
+    body = post(client, TRIP).json()
+    assert body["meta"]["cached"] is True
+    assert body["origin"] == "Chicago, IL"
+
+
+def test_huge_body_is_413(client, db):
+    r = client.post(URL, '{"origin": "' + "x" * 3_000_000 + '"}', content_type="application/json")
+    assert r.status_code == 413
+    assert r.json()["error"]["code"] == "too_large"
+
+
+def test_deeply_nested_json_is_400(client, db):
+    r = client.post(
+        URL, '{"origin": ' + "[" * 100_000 + "]" * 100_000 + "}", content_type="application/json"
+    )
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "parse_error"
+
+
+def test_boolean_penalty_rejected(client, stations, osrm):
+    r = post(client, {**TRIP, "stop_penalty": True})
+    assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_input"
+
+
+def test_place_data_change_gives_new_plans(client, stations, osrm, monkeypatch):
+    from fueldata import places
+
+    first = post(client, TRIP).json()["plan_id"]
+    monkeypatch.setattr(places, "data_digest", lambda: "changed")
+    call_command("import_fuel_prices", verbosity=0)
+    assert post(client, TRIP).json()["plan_id"] != first

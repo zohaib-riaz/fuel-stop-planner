@@ -42,8 +42,8 @@ class StationArrays:
     lng: np.ndarray
 
 
-def load_station_arrays():
-    return _arrays_for(current_version())
+def load_station_arrays(version=None):
+    return _arrays_for(version or current_version())
 
 
 @lru_cache(maxsize=2)

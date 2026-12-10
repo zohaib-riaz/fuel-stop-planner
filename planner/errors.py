@@ -1,5 +1,6 @@
 import logging
 
+from django.core.exceptions import RequestDataTooBig
 from rest_framework import exceptions, status
 from rest_framework.response import Response
 
@@ -27,6 +28,12 @@ def error_body(code, message):
 
 def describe(exc):
     """(status, body) for a known exception, or None."""
+    if isinstance(exc, RequestDataTooBig):
+        return status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, error_body(
+            "too_large", "Request body too large."
+        )
+    if isinstance(exc, RecursionError):
+        return status.HTTP_400_BAD_REQUEST, error_body("parse_error", "JSON is nested too deeply.")
     for cls, http_status, code in ERRORS:
         if isinstance(exc, cls):
             return http_status, error_body(code or exc.code, str(exc))

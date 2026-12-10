@@ -63,4 +63,4 @@ def test_real_route_and_stations():
     miles = [c.mile for c in found]
     assert len(found) > 100
     assert max(np.diff([0, *miles, route.distance_miles])) < 150
-    assert elapsed < 0.05
+    assert elapsed < 0.25

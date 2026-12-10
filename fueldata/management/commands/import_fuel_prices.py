@@ -6,6 +6,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
+from fueldata import places as place_data
 from fueldata.models import PriceSnapshot, Station
 from fueldata.places import STATES, get_places
 
@@ -62,7 +63,7 @@ class Command(BaseCommand):
             )
             Station.objects.exclude(opis_id__in=stations).delete()
             PriceSnapshot.objects.create(
-                version=hashlib.sha1(raw).hexdigest(),
+                version=hashlib.sha1(raw + place_data.data_digest().encode()).hexdigest(),
                 station_count=len(stations),
                 matched_count=matched,
             )

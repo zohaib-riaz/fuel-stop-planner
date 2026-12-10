@@ -1,16 +1,20 @@
 import csv
+import hashlib
+import json
+import math
 import re
 import unicodedata
 from collections import defaultdict
 from functools import cache
+from pathlib import Path
 
 import numpy as np
 from django.conf import settings
-from scipy.spatial import cKDTree
 
-from planner.geo import chord, to_xyz
+from planner.geo import MILES_PER_DEG_LAT
 
-USA_TOLERANCE_MILES = 25
+BORDER_TOLERANCE_MILES = 1
+MAX_INPUT_LENGTH = 200
 SAME_PLACE_MILES = 15
 
 STATES = {
@@ -85,15 +89,40 @@ def state_code(text):
     return STATE_BY_NAME.get(" ".join(key.split()))
 
 
+SEVERAL = object()
+
+
+class Border:
+    """US land boundary (Census cartographic file), with a small tolerance for the
+    generalised coastline."""
+
+    def __init__(self, path):
+        rings = [np.array(r) for r in json.loads(Path(path).read_text())]
+        self._edges = np.vstack([np.hstack([r[:-1], r[1:]]) for r in rings])
+
+    def contains(self, lat, lng):
+        x1, y1, x2, y2 = self._edges.T
+        crosses = (y1 > lat) != (y2 > lat)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            at = x1 + (lat - y1) * (x2 - x1) / (y2 - y1)
+        if np.count_nonzero(crosses & (lng < at)) % 2:
+            return True
+        kx = math.cos(math.radians(lat)) * MILES_PER_DEG_LAT
+        ax, ay = (x1 - lng) * kx, (y1 - lat) * MILES_PER_DEG_LAT
+        bx, by = (x2 - lng) * kx, (y2 - lat) * MILES_PER_DEG_LAT
+        dx, dy = bx - ax, by - ay
+        with np.errstate(divide="ignore", invalid="ignore"):
+            u = np.clip(-(ax * dx + ay * dy) / (dx * dx + dy * dy), 0, 1)
+        u = np.nan_to_num(u)
+        return bool(np.min(np.hypot(ax + u * dx, ay + u * dy)) <= BORDER_TOLERANCE_MILES)
+
+
 class PlaceIndex:
     def __init__(self, path, aliases_path=None):
         self._entries = defaultdict(list)
-        lats, lngs = [], []
         with open(path, newline="", encoding="utf-8") as fh:
             for row in csv.DictReader(fh):
                 lat, lng = float(row["lat"]), float(row["lng"])
-                lats.append(lat)
-                lngs.append(lng)
                 name = row["name"]
                 township = row["kind"] == "cousub"
                 rank = TOWNSHIP if township else CDP if name.endswith(" CDP") else PLACE
@@ -106,12 +135,16 @@ class PlaceIndex:
                 for row in csv.DictReader(fh):
                     key = (row["state"], normalize_name(row["city"]))
                     self._entries[key].append((ALIAS, float(row["lat"]), float(row["lng"])))
-        self._tree = cKDTree(to_xyz(np.array(lats), np.array(lngs)))
+        self._border = Border(Path(path).with_name("us_boundary.json"))
 
     def is_state(self, code):
         return code in STATES
 
     def find(self, city, state):
+        hit = self._match(city, state)
+        return None if hit is SEVERAL else hit
+
+    def _match(self, city, state):
         code = state_code(state)
         if not code:
             return None
@@ -121,7 +154,7 @@ class PlaceIndex:
         text = text.strip()
         if "," in text:
             city, _, state = text.rpartition(",")
-            return self._found(self.find(city, state), text)
+            return self._found(self._match(city, state), text)
         words = text.split()
         for n in (1, 2, 3):
             if len(words) > n and state_code(" ".join(words[-n:])):
@@ -132,49 +165,74 @@ class PlaceIndex:
         matches = {}
         for code in STATES:
             entries = [e for e in self._entries.get((code, key), []) if e[0] < TOWNSHIP]
-            if entries and (hit := self._resolve(entries)):
+            hit = self._resolve(entries)
+            if hit is not None and hit is not SEVERAL:
                 matches[code] = hit
         if len(matches) > 1:
             raise AmbiguousPlace(text, sorted(matches))
         return self._found(next(iter(matches.values()), None), text)
 
     def in_usa(self, lat, lng):
-        dist, _ = self._tree.query(to_xyz(np.array([lat]), np.array([lng]))[0])
-        return dist <= chord(USA_TOLERANCE_MILES)
+        return self._border.contains(lat, lng)
 
     @staticmethod
     def _resolve(entries):
-        for rank in sorted({e[0] for e in entries}):
-            pts = np.array([(lat, lng) for r, lat, lng in entries if r == rank])
-            if np.ptp(pts[:, 0]) * 69 + np.ptp(pts[:, 1]) * 53 <= SAME_PLACE_MILES:
-                lat, lng = pts.mean(axis=0)
-                return round(float(lat), 6), round(float(lng), 6)
-        return None
+        """Best-ranked match. Same-name places far apart are not guessed between."""
+        if not entries:
+            return None
+        top = min(e[0] for e in entries)
+        pts = np.array([(lat, lng) for r, lat, lng in entries if r == top])
+        if np.ptp(pts[:, 0]) * 69 + np.ptp(pts[:, 1]) * 53 > SAME_PLACE_MILES:
+            return SEVERAL
+        lat, lng = pts.mean(axis=0)
+        return round(float(lat), 6), round(float(lng), 6)
 
     @staticmethod
     def _found(hit, text):
+        if hit is SEVERAL:
+            raise LocationError(
+                f"There are several places called '{text}'. Use 'lat,lng' to pick one."
+            )
         if hit is None:
             raise LocationError(f"Could not find '{text}'. Use 'City, ST' or 'lat,lng'.")
         return hit
 
 
+PLACE_FILES = ("us_places.csv", "place_aliases.csv")
+
+
+@cache
+def _digest():
+    h = hashlib.sha1()
+    for name in PLACE_FILES:
+        h.update((settings.DATA_DIR / name).read_bytes())
+    return h.hexdigest()
+
+
+def data_digest():
+    """Changes whenever the place data does, so station locations get re-imported."""
+    return _digest()
+
+
 @cache
 def get_places():
-    return PlaceIndex(settings.DATA_DIR / "us_places.csv", settings.DATA_DIR / "place_aliases.csv")
+    return PlaceIndex(*(settings.DATA_DIR / name for name in PLACE_FILES))
 
 
 def parse_location(value):
     if isinstance(value, dict):
-        try:
-            lat, lng = float(value["lat"]), float(value["lng"])
-        except (KeyError, TypeError, ValueError):
-            raise LocationError("Coordinates need numeric 'lat' and 'lng'.") from None
+        lat, lng = value.get("lat"), value.get("lng")
+        if not all(isinstance(v, int | float) and not isinstance(v, bool) for v in (lat, lng)):
+            raise LocationError("Coordinates need numeric 'lat' and 'lng'.")
     elif isinstance(value, str) and (m := COORDS.match(value)):
         lat, lng = float(m[1]), float(m[2])
     elif isinstance(value, str) and value.strip():
+        if len(value) > MAX_INPUT_LENGTH:
+            raise LocationError(f"Location names are at most {MAX_INPUT_LENGTH} characters.")
         return get_places().lookup(value)
     else:
         raise LocationError("Location must be 'City, ST', 'lat,lng' or {'lat', 'lng'}.")
+    lat, lng = float(lat), float(lng)
     if not (-90 <= lat <= 90 and -180 <= lng <= 180) or not get_places().in_usa(lat, lng):
         raise LocationError(f"{lat},{lng} is outside the USA.")
     return lat, lng

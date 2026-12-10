@@ -19,7 +19,8 @@ def test_saint_and_punctuation(places):
 
 
 def test_township_fallback(places):
-    assert places.find("Monroe Township", "NJ") is not None
+    assert places.find("Cherry Hill Township", "NJ") is not None
+    assert places.find("Edison", "NJ") is not None
 
 
 def test_normalize_name():
@@ -68,3 +69,49 @@ def test_station_cities_resolve(places):
 def test_consolidated_prefix_does_not_shadow_real_town(places, text, expected):
     lat, lng = places.lookup(text)
     assert (lat, lng) == pytest.approx(expected, abs=0.1)
+
+
+def test_same_name_far_apart_is_not_guessed(places):
+    assert places.find("Liberty", "PA") is None
+    assert places.find("Newburg", "PA") is None
+    with pytest.raises(LocationError, match="several places"):
+        places.lookup("Liberty, PA")
+
+
+@pytest.mark.parametrize(
+    "lat,lng",
+    [(32.50, -117.00), (42.30, -83.03), (49.10, -122.80), (40.35, -73.70), (45.50, -73.57)],
+)
+def test_points_across_the_border_or_at_sea_are_rejected(lat, lng):
+    with pytest.raises(LocationError, match="outside the USA"):
+        parse_location(f"{lat},{lng}")
+
+
+@pytest.mark.parametrize(
+    "lat,lng",
+    [
+        (24.555, -81.78),
+        (25.79, -80.13),
+        (42.33, -83.05),
+        (32.555, -117.04),
+        (48.99, -122.75),
+        (47.61, -122.33),
+        (61.22, -149.9),
+        (21.31, -157.86),
+        (44.39, -68.2),
+    ],
+)
+def test_border_and_coastal_us_points_are_accepted(lat, lng):
+    assert parse_location(f"{lat},{lng}") == (lat, lng)
+
+
+@pytest.mark.parametrize("value", [{"lat": True, "lng": -87.6}, {"lat": 41.8, "lng": False}])
+def test_boolean_coordinates_rejected(value):
+    with pytest.raises(LocationError):
+        parse_location(value)
+
+
+def test_long_input_not_echoed_in_full():
+    with pytest.raises(LocationError) as e:
+        parse_location("x" * 5000 + ", TX")
+    assert len(str(e.value)) < 300
