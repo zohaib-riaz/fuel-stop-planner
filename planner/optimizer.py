@@ -46,10 +46,12 @@ class InfeasibleRoute(Exception):
 
 
 def optimize(nodes, total_miles, tank_miles, mpg):
-    dest = int(round(total_miles))
-    pos = np.minimum(np.rint([n.mile for n in nodes]).astype(int), dest)
-    legs = np.diff(np.append(pos, dest))
-    if (too_far := np.flatnonzero(legs > tank_miles)).size:
+    miles = np.array([n.mile for n in nodes], dtype=float)
+    exact = np.diff(np.append(miles, total_miles))
+    legs = np.diff(np.rint(np.append(miles, total_miles)).astype(int))
+    # Whole-mile positions can be off by up to a mile per leg, so every arrival keeps
+    # one unit in reserve; purchases below are worked out in exact miles.
+    if (too_far := np.flatnonzero(legs >= tank_miles)).size:
         i = too_far[0]
         end = nodes[i + 1].mile if i + 1 < len(nodes) else total_miles
         raise InfeasibleRoute(nodes[i].mile, end)
@@ -61,7 +63,7 @@ def optimize(nodes, total_miles, tank_miles, mpg):
     for i in range(len(nodes) - 1, -1, -1):
         node, d = nodes[i], legs[i]
         reach = np.full(levels.size, np.inf)  # cost-to-go when leaving node i with g units
-        reach[d:] = after[: levels.size - d]
+        reach[d + 1 :] = after[1 : levels.size - d]
         per_unit = node.price / mpg
         best_g, best_val = _suffix_argmin(levels * per_unit + reach)
         buy = node.stop_cost - levels * per_unit + np.append(best_val[1:], np.inf)
@@ -72,26 +74,24 @@ def optimize(nodes, total_miles, tank_miles, mpg):
     if not np.isfinite(after[0]):
         raise InfeasibleRoute(0, total_miles)
 
-    purchases, fill_levels, fuel = [], [], 0
+    purchases, level, fuel = [], 0, 0.0
     for i, node in enumerate(nodes):
-        g = int(choice[i, fuel])
+        g = int(choice[i, level])
         if g >= 0:
-            gallons = (g - fuel) / mpg
-            purchases.append([node, gallons])
-            fill_levels.append(g)
-            fuel = g
-        fuel -= int(legs[i])
+            if g > fuel:
+                purchases.append([node, (g - fuel) / mpg])
+                fuel = float(g)
+            level = g
+        level -= int(legs[i])
+        fuel -= exact[i]
 
-    # Whole-mile rounding leaves at most half a mile of fuel unaccounted for; put it
-    # on the purchase with the most room left in the tank.
-    remainder = (total_miles - dest) / mpg
-    if remainder and purchases:
-        k = (
-            int(np.argmin(fill_levels))
-            if remainder > 0
-            else max(range(len(purchases)), key=lambda j: purchases[j][1])
-        )
-        purchases[k][1] += remainder
+    # The reserve leaves a little fuel at the end; take it back from the last purchases.
+    spare = fuel / mpg
+    for p in reversed(purchases):
+        cut = min(spare, p[1])
+        p[1] -= cut
+        spare -= cut
+    purchases = [p for p in purchases if p[1] > 1e-9]
 
     result = [Purchase(n, gal, gal * n.price) for n, gal in purchases]
     return FuelPlan(

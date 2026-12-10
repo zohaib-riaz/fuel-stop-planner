@@ -120,9 +120,17 @@ def test_routing_down(client, stations, osrm):
 def test_no_stations_near_start(client, stations, osrm):
     osrm.body = {
         "code": "Ok",
-        "routes": [{"distance": 20000, "duration": 1500, "geometry": {
-            "type": "LineString", "coordinates": [[-157.858, 21.307], [-157.97, 21.39]]}}],
-    }  # fmt: skip
+        "routes": [
+            {
+                "distance": 20000,
+                "duration": 1500,
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[-157.858, 21.307], [-157.97, 21.39]],
+                },
+            }
+        ],
+    }
     r = post(client, {"origin": "Honolulu, HI", "destination": "21.39,-157.97"})
     assert r.status_code == 422
     assert r.json()["error"]["code"] == "no_fuel_coverage"
@@ -146,3 +154,56 @@ def test_gzip(client, stations, osrm):
     r = client.post(URL, TRIP, content_type="application/json", HTTP_ACCEPT_ENCODING="gzip")
     assert r["Content-Encoding"] == "gzip"
     assert b"plan_id" in gzip.decompress(r.content)
+
+
+def test_unexpected_error_is_json(client, stations, monkeypatch):
+    from planner import views
+
+    def boom(**kwargs):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(views, "build_plan", boom)
+    r = post(client, TRIP)
+    assert r.status_code == 500
+    assert r.json()["error"]["code"] == "internal_error"
+    assert "locked" not in r.json()["error"]["message"]
+
+
+def test_remote_start_buys_fuel_at_origin(client, stations, osrm):
+    osrm.body = {
+        "code": "Ok",
+        "routes": [
+            {
+                "distance": 357 * 1609.344,
+                "duration": 20000,
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [
+                        [-116.87, 36.46],
+                        [-117.5, 37.8],
+                        [-118.6, 38.7],
+                        [-119.81, 39.53],
+                    ],
+                },
+            }
+        ],
+    }
+    body = post(client, {"origin": "36.46,-116.87", "destination": "Reno, NV"}).json()
+    start = body["fuel_stops"][0]
+    assert start["type"] == "start" and start["gallons"] > 0
+    assert start["priced_from"]["distance_miles"] <= 75
+    assert body["summary"]["total_gallons"] == pytest.approx(35.7, abs=0.02)
+
+
+def test_cheapest_never_above_total(client, stations, osrm):
+    s = post(client, {**TRIP, "stop_penalty": 0}).json()["summary"]
+    assert Decimal(s["cheapest_possible_cost"]) <= Decimal(s["total_cost"])
+
+
+def test_coordinate_origin_is_echoed_normalized(client, stations, osrm):
+    body = post(
+        client, {"origin": {"lat": 41.84, "lng": -87.68, "x": "junk"}, "destination": "Houston, TX"}
+    ).json()
+    assert body["origin"] == "41.84,-87.68"
+    html = client.get(body["route"]["map_url"]).content.decode()
+    assert "junk" not in html and "41.84,-87.68 to Houston, TX" in html

@@ -37,17 +37,24 @@ def fetch_route(origin, destination):
     try:
         body = r.json()
     except ValueError:
-        body = {}
+        body = None
+    if not isinstance(body, dict):
+        raise RoutingUnavailable(f"The routing service failed (HTTP {r.status_code}).")
     if body.get("code") in ("NoRoute", "NoSegment"):
         raise NoRouteError("No drivable route between these locations.")
-    routes = body.get("routes") or []
-    if r.status_code != 200 or not routes:
+    if r.status_code != 200:
         raise RoutingUnavailable(f"The routing service failed (HTTP {r.status_code}).")
 
-    route = routes[0]
-    lnglat = np.asarray(route["geometry"]["coordinates"], dtype=float)
+    try:
+        route = body["routes"][0]
+        lnglat = np.asarray(route["geometry"]["coordinates"], dtype=float)
+        distance, duration = float(route["distance"]), float(route["duration"])
+    except (KeyError, IndexError, TypeError, ValueError) as e:
+        raise RoutingUnavailable("The routing service returned an unexpected response.") from e
+    if lnglat.ndim != 2 or lnglat.shape[0] < 2 or lnglat.shape[1] != 2:
+        raise RoutingUnavailable("The routing service returned an empty route.")
     return Route(
         points=lnglat[:, ::-1].copy(),
-        distance_miles=route["distance"] / METERS_PER_MILE,
-        duration_hours=route["duration"] / 3600,
+        distance_miles=distance / METERS_PER_MILE,
+        duration_hours=duration / 3600,
     )

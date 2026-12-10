@@ -72,3 +72,21 @@ def test_provider_failures(calls, response, exc):
     calls(response, exc)
     with pytest.raises(RoutingUnavailable):
         fetch_route(CHICAGO, HOUSTON)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        [1],
+        {"code": "Ok", "routes": [{}]},
+        {"code": "Ok", "routes": "x"},
+        {
+            "code": "Ok",
+            "routes": [{"distance": 10, "duration": 1, "geometry": {"coordinates": []}}],
+        },
+    ],
+)
+def test_malformed_payloads(calls, body):
+    calls(FakeResponse(200, body))
+    with pytest.raises(RoutingUnavailable):
+        fetch_route(CHICAGO, HOUSTON)

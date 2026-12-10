@@ -23,7 +23,7 @@ def django_db_setup(django_db_setup, django_db_blocker):
 
 @pytest.fixture
 def stations(db):
-    """Real stations, imported once per test session."""
+    return None
 
 
 class FakeOSRM:

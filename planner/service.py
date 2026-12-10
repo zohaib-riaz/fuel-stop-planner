@@ -6,7 +6,7 @@ import numpy as np
 from django.conf import settings
 
 from fueldata.models import current_version, load_station_arrays
-from fueldata.places import parse_location
+from fueldata.places import COORDS, parse_location
 from planner.corridor import stations_along
 from planner.errors import SameLocation
 from planner.geo import haversine, simplify
@@ -20,6 +20,16 @@ START_MAX_DISTANCE_MILES = 75
 
 def money(value):
     return Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def display_name(raw, point):
+    if isinstance(raw, str) and not COORDS.match(raw.strip()):
+        return " ".join(raw.split())[:200]
+    return f"{point[0]:g},{point[1]:g}"
+
+
+def plan_total(plan):
+    return sum((money(p.cost) for p in plan.purchases), Decimal("0.00"))
 
 
 def plan_key(origin, destination, stop_penalty):
@@ -72,8 +82,8 @@ def build_plan(origin, destination, stop_penalty):
 
     body = {
         "plan_id": key,
-        "origin": origin,
-        "destination": destination,
+        "origin": display_name(origin, start_at),
+        "destination": display_name(destination, end_at),
         "route": {
             "distance_miles": round(route.distance_miles, 1),
             "duration_hours": round(route.duration_hours, 2),
@@ -87,12 +97,12 @@ def build_plan(origin, destination, stop_penalty):
         },
         **_fuel_section(plan, stations, start_at, stop_penalty),
     }
-    body["summary"]["cheapest_possible_cost"] = str(money(cheapest.total_cost))
+    body["summary"]["cheapest_possible_cost"] = str(plan_total(cheapest))
     TripPlan.objects.update_or_create(
         id=key,
         defaults={
-            "origin": str(origin)[:200],
-            "destination": str(destination)[:200],
+            "origin": body["origin"],
+            "destination": body["destination"],
             "stop_penalty": stop_penalty,
             "body": body,
         },

@@ -37,7 +37,7 @@ NAME_SUFFIX = re.compile(
 )
 COORDS = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$")
 
-PLACE, CDP, TOWNSHIP, ALIAS = 0, 1, 2, 3
+PLACE, CDP, TOWNSHIP, ALIAS, PREFIX = 0, 1, 2, 3, 4
 
 
 class LocationError(ValueError):
@@ -64,17 +64,18 @@ def normalize_name(text):
 
 
 def name_keys(name, keep_suffix=False):
-    """Names a Gazetteer row answers to. Townships keep the suffixed form too, so
-    'Monroe Township, NJ' matches; consolidated cities also answer to their first part
-    ('Nashville-Davidson metropolitan government (balance)' -> Nashville)."""
+    """Names a Gazetteer row answers to, as {key: is_prefix}. Townships keep the suffixed
+    form too, so 'Monroe Township, NJ' matches; consolidated cities also answer to their
+    first part ('Nashville-Davidson metropolitan government (balance)' -> Nashville), but
+    only when no real place has that name."""
     base = name.removesuffix(" (balance)")
     short = NAME_SUFFIX.sub("", base)
-    keys = {short}
+    keys = {normalize_name(short): False}
     if keep_suffix:
-        keys.add(base)
+        keys[normalize_name(base)] = False
     if base != name or short != base and "-" in short or re.search(r"-.+ (County|Parish)$", short):
-        keys.add(re.split(r"[-/]", short)[0])
-    return {normalize_name(k) for k in keys}
+        keys.setdefault(normalize_name(re.split(r"[-/]", short)[0]), True)
+    return keys
 
 
 def state_code(text):
@@ -96,8 +97,10 @@ class PlaceIndex:
                 name = row["name"]
                 township = row["kind"] == "cousub"
                 rank = TOWNSHIP if township else CDP if name.endswith(" CDP") else PLACE
-                for key in name_keys(name, keep_suffix=township):
-                    self._entries[(row["state"], key)].append((rank, lat, lng))
+                for key, prefix in name_keys(name, keep_suffix=township).items():
+                    self._entries[(row["state"], key)].append(
+                        (PREFIX if prefix else rank, lat, lng)
+                    )
         if aliases_path:
             with open(aliases_path, newline="", encoding="utf-8") as fh:
                 for row in csv.DictReader(fh):

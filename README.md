@@ -51,14 +51,14 @@ Response, trimmed:
     "map_url": "http://localhost:8000/plans/7226fef8.../map/"
   },
   "fuel_stops": [
-    {"type": "start", "route_mile": 0, "price_per_gallon": "3.079", "gallons": 31.3, "cost": "96.37",
+    {"type": "start", "route_mile": 0, "price_per_gallon": "3.079", "gallons": 31.4, "cost": "96.68",
      "priced_from": {"name": "QUIKTRIP #7205", "city": "Lansing", "state": "IL", "distance_miles": 7.8}},
     {"type": "station", "name": "HUCKS FOOD & FUEL #379", "city": "Marion", "state": "IL",
-     "route_mile": 313.0, "detour_miles": 1.0, "price_per_gallon": "2.929", "gallons": 47.5, "cost": "139.13"},
+     "route_mile": 313.0, "detour_miles": 1.0, "price_per_gallon": "2.929", "gallons": 47.5, "cost": "139.12"},
     {"type": "station", "name": "RACETRAC #2641", "city": "Texarkana", "state": "TX",
-     "route_mile": 788.2, "detour_miles": 0.5, "price_per_gallon": "2.857", "gallons": 29.51, "cost": "84.32"}
+     "route_mile": 788.2, "detour_miles": 0.5, "price_per_gallon": "2.857", "gallons": 29.41, "cost": "84.04"}
   ],
-  "summary": {"total_gallons": 108.31, "total_cost": "319.82", "cheapest_possible_cost": "317.75",
+  "summary": {"total_gallons": 108.31, "total_cost": "319.84", "cheapest_possible_cost": "317.77",
               "stop_count": 2, "mpg": 10.0, "tank_range_miles": 500},
   "meta": {"routing_calls": 1, "cached": false, "elapsed_ms": 1226.9,
            "timings_ms": {"routing": 1185.0, "planning": 41.9}}
@@ -102,8 +102,9 @@ and its distance off the road.
 **Optimizer.** Dynamic programming over (station, fuel in tank) in one-mile steps. It finds the
 cheapest way to finish with the tank never empty or over capacity, counting each stop's fixed
 cost: `stop_penalty` plus the fuel to drive to the station and back. With `stop_penalty` 0 the
-answer is the exact minimum fuel spend. The default of $10 trades a few cents for not stopping
-every 80 miles to top up. `cheapest_possible_cost` shows the zero-penalty figure for comparison.
+answer is the minimum fuel spend, to within a few cents: every arrival keeps one mile in
+reserve so whole-mile rounding can never leave the tank empty or overfill it.
+The default of $10 trades a few cents for not stopping every 80 miles to top up. `cheapest_possible_cost` shows the zero-penalty figure for comparison.
 A 3,000-mile trip takes about 40–130 ms after the routing call.
 
 ## Assumptions
@@ -122,16 +123,17 @@ On a laptop, against the public OSRM server:
 
 | Trip | Miles | Stops | Fuel cost | Response (new / repeat) | Gzipped size |
 |---|---|---|---|---|---|
-| Chicago → Houston | 1,083 | 2 | $319.82 | 1.2 s / 10 ms | 2.5 KB |
-| New York → Los Angeles | 2,811 | 6 | $860.62 | 1.3 s / 3 ms | 6 KB |
-| Boston → San Diego | 3,027 | 7 | $945.57 | 1.7 s / 5 ms | 11 KB |
+| Chicago → Houston | 1,083 | 2 | $319.84 | 1.2 s / 3 ms | 3.9 KB |
+| New York → Los Angeles | 2,811 | 6 | $860.64 | 1.3 s / 4 ms | 11 KB |
+| Boston → San Diego | 3,027 | 7 | $945.69 | 1.3 s / 4 ms | 12 KB |
 
 Almost all of the first-call time is the OSRM request.
 
 ## Configuration
 
 Settings come from the environment (see `.env.example`): `DEBUG`, `SECRET_KEY`,
-`ALLOWED_HOSTS`, `DATABASE_PATH`, `OSRM_URL`, `STOP_PENALTY_USD`, `CORRIDOR_MILES`.
+`ALLOWED_HOSTS`, `DATABASE_PATH`, `OSRM_URL`, `OSRM_TIMEOUT`, `STOP_PENALTY_USD`, `CORRIDOR_MILES`,
+`FUEL_TANK_MILES`, `FUEL_MPG`, and `WARM_START` (load the place index before gunicorn forks).
 
 ## Tests
 

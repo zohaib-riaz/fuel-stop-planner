@@ -1,3 +1,5 @@
+import logging
+
 from rest_framework import exceptions, status
 from rest_framework.response import Response
 
@@ -41,6 +43,12 @@ def describe(exc):
     return None
 
 
+log = logging.getLogger(__name__)
+
+
 def handler(exc, context):
     found = describe(exc)
-    return Response(found[1], status=found[0]) if found else None
+    if found is None:
+        log.exception("Unhandled error", exc_info=exc)
+        found = 500, error_body("internal_error", "Something went wrong on our side.")
+    return Response(found[1], status=found[0])

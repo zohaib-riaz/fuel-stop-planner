@@ -17,10 +17,14 @@ FIXTURE = Path(__file__).parent / "fixtures" / "osrm_chicago_houston.json"
 def arrays(lat, lng, prices):
     n = len(lat)
     return StationArrays(
-        ids=np.arange(n), names=["s"] * n, cities=["c"] * n, states=["TX"] * n,
-        prices=np.array(prices, dtype=float), lat=np.array(lat, dtype=float),
+        ids=np.arange(n),
+        names=["s"] * n,
+        cities=["c"] * n,
+        states=["TX"] * n,
+        prices=np.array(prices, dtype=float),
+        lat=np.array(lat, dtype=float),
         lng=np.array(lng, dtype=float),
-    )  # fmt: skip
+    )
 
 
 def straight_route():

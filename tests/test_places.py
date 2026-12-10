@@ -55,3 +55,16 @@ def test_station_cities_resolve(places):
     us = [p for p in pairs if places.is_state(p[1])]
     missed = [p for p in us if places.find(*p) is None]
     assert len(missed) / len(us) < 0.01, sorted(missed)
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("Georgetown, GA", (31.98, -81.23)),
+        ("Sunnyside, CA", (36.73, -119.69)),
+        ("East Lake, FL", (28.11, -82.69)),
+    ],
+)
+def test_consolidated_prefix_does_not_shadow_real_town(places, text, expected):
+    lat, lng = places.lookup(text)
+    assert (lat, lng) == pytest.approx(expected, abs=0.1)
