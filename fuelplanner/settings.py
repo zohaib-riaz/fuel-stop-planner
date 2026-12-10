@@ -60,6 +60,7 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [],
     "DEFAULT_PERMISSION_CLASSES": [],
     "UNAUTHENTICATED_USER": None,
+    "EXCEPTION_HANDLER": "planner.errors.handler",
 }
 
 FUEL_TANK_MILES = int(os.environ.get("FUEL_TANK_MILES", 500))
