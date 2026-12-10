@@ -1,0 +1,57 @@
+import csv
+
+import pytest
+from django.conf import settings
+
+from fueldata.places import AmbiguousPlace, LocationError, normalize_name, parse_location
+
+
+def test_city_state_forms(places):
+    a = places.lookup("Chicago, IL")
+    assert a == places.lookup("chicago, illinois") == places.lookup("Chicago IL")
+    assert abs(a[0] - 41.88) < 0.2 and abs(a[1] + 87.63) < 0.2
+
+
+def test_saint_and_punctuation(places):
+    assert places.find("St. Louis", "MO") == places.find("Saint Louis", "MO")
+    assert places.find("Winston Salem", "NC") == places.find("Winston-Salem", "NC")
+    assert places.find("S Coffeyville", "OK") is not None
+
+
+def test_township_fallback(places):
+    assert places.find("Monroe Township", "NJ") is not None
+
+
+def test_normalize_name():
+    assert normalize_name("St. Louis") == normalize_name("SAINT LOUIS")
+    assert normalize_name("O'Fallon") == "OFALLON"
+    assert normalize_name("S Coffeyville") == "SOUTHCOFFEYVILLE"
+
+
+def test_ambiguous_bare_city(places):
+    with pytest.raises(AmbiguousPlace) as e:
+        places.lookup("Springfield")
+    assert "IL" in e.value.states and "MO" in e.value.states
+
+
+def test_unknown_place(places):
+    with pytest.raises(LocationError):
+        places.lookup("Toronto, ON")
+    with pytest.raises(LocationError):
+        places.lookup("Nowhereville, TX")
+
+
+def test_coordinates_and_bounds():
+    assert parse_location("41.88,-87.63") == (41.88, -87.63)
+    assert parse_location({"lat": 61.2, "lng": -149.9}) == (61.2, -149.9)
+    for bad in ("43.65,-79.38", "19.43,-99.13", "30.0,-40.0", "95,10"):
+        with pytest.raises(LocationError):
+            parse_location(bad)
+
+
+def test_station_cities_resolve(places):
+    with open(settings.DATA_DIR / "fuel-prices-for-be-assessment.csv", newline="") as fh:
+        pairs = {(r["City"].strip(), r["State"].strip()) for r in csv.DictReader(fh)}
+    us = [p for p in pairs if places.is_state(p[1])]
+    missed = [p for p in us if places.find(*p) is None]
+    assert len(missed) / len(us) < 0.01, sorted(missed)
