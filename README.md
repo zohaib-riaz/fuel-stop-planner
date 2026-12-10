@@ -25,10 +25,13 @@ volume so they survive restarts:
 docker compose up --build
 ```
 
+The API listens on port 8000. If something else already uses it, pick another port with
+`PORT=8010 docker compose up --build`.
+
 Without Compose: `docker build -t fuel-stop-planner . && docker run --rm -p 8000:8000 fuel-stop-planner`.
 
-Import `postman/fuel-stop-planner.postman_collection.json` and run the requests against
-`http://localhost:8000`.
+Import `postman/fuel-stop-planner.postman_collection.json` and run the requests. They use a
+`baseUrl` collection variable, `http://localhost:8000` by default.
 
 ## API
 
@@ -39,22 +42,26 @@ Import `postman/fuel-stop-planner.postman_collection.json` and run the requests 
 ```
 
 `origin` and `destination` accept `"City, ST"`, `"City, State"`, `"lat,lng"` or
-`{"lat": .., "lng": ..}`. `stop_penalty` is optional (dollars, 0 to 100, default 10), see below.
+`{"lat": .., "lng": ..}` (the object form is POST only). State names and case don't matter:
+`"chicago, illinois"` is the same trip. `stop_penalty` is optional (dollars, 0 to 100,
+default 10), see below.
 
-Response, trimmed:
+Response, trimmed (stops also carry `opis_id` and `location`):
 
 ```json
 {
-  "plan_id": "7226fef8...",
+  "plan_id": "b4c04792...",
+  "origin": "Chicago, IL",
+  "destination": "Houston, TX",
   "route": {
     "distance_miles": 1083.1,
     "duration_hours": 19.82,
     "geometry": {"type": "LineString", "coordinates": [[-87.68, 41.84], "..."]},
-    "map_url": "http://localhost:8000/plans/7226fef8.../map/"
+    "map_url": "http://localhost:8000/plans/b4c04792.../map/"
   },
   "fuel_stops": [
     {"type": "start", "route_mile": 0, "price_per_gallon": "3.079", "gallons": 31.4, "cost": "96.68",
-     "priced_from": {"name": "QUIKTRIP #7205", "city": "Lansing", "state": "IL", "distance_miles": 7.8,
+     "priced_from": {"name": "QUIKTRIP #7205", "city": "Lansing", "state": "IL", "distance_miles": 20.1,
                      "estimated": false}},
     {"type": "station", "name": "HUCKS FOOD & FUEL #379", "city": "Marion", "state": "IL",
      "route_mile": 313.0, "detour_miles": 1.0, "price_per_gallon": "2.929", "gallons": 47.5, "cost": "139.12"},
@@ -88,7 +95,7 @@ Errors use one shape, `{"error": {"code": "...", "message": "..."}}`:
 | 413 | `too_large` | body over 2.5 MB |
 | 415 | `unsupported_media_type` | body is not JSON |
 | 422 | `no_route` | OSRM has no drivable route |
-| 422 | `no_fuel_coverage` | a stretch longer than the tank range has no station |
+| 422 | `no_fuel_coverage` | a stretch longer than the tank range has no station, or no station is within 500 miles of the start (Hawaii, Alaska) |
 | 500 | `internal_error` | anything unexpected (logged) |
 | 502 | `routing_unavailable` | OSRM timed out or failed |
 
@@ -123,11 +130,14 @@ within 10 miles of the road is a candidate, with its mile marker and its distanc
 
 Dynamic programming over (station, fuel in tank) in one-mile steps. It finds the cheapest way to
 finish with the tank never empty or over capacity, counting each stop's fixed cost:
-`stop_penalty` plus the fuel to drive to the station and back. With `stop_penalty` 0 the answer
-is the minimum fuel spend to within a few cents (each arrival keeps one mile in reserve so
-whole-mile rounding can't leave the tank empty or overfill it). The default of $10 trades a few
-cents for not stopping every 80 miles to top up. `cheapest_possible_cost` is the zero-penalty
-figure for comparison. Planning a 3,000-mile trip takes about 40 to 130 ms after the routing call.
+`stop_penalty` plus the fuel to drive to the station and back. Each arrival keeps one mile in
+reserve so whole-mile rounding can't leave the tank empty or overfill it.
+
+`cheapest_possible_cost` is the floor: the same search with no stop penalty and no detour cost,
+so it is the least the fuel itself can cost on this route. With `stop_penalty` 0 the plan can sit
+slightly above it, because detours still count (Atlanta to Denver: $401.15 against $400.65). The
+default of $10 trades a few dollars for not stopping every 80 miles to top up. Planning takes
+about 40 ms for 1,000 miles and 110 ms for 3,000 miles after the routing call.
 
 ## Assumptions
 
@@ -153,18 +163,21 @@ figure for comparison. Planning a 3,000-mile trip takes about 40 to 130 ms after
 
 On a laptop, against the public OSRM server:
 
-| Trip | Miles | Stops | Fuel cost | Response (new / repeat) | Gzipped size |
-|---|---|---|---|---|---|
-| Chicago to Houston | 1,083 | 2 | $319.84 | 1.2 s / 3 ms | 3.9 KB |
-| New York to Los Angeles | 2,811 | 6 | $860.64 | 1.3 s / 4 ms | 11 KB |
-| Boston to San Diego | 3,027 | 7 | $945.69 | 1.3 s / 4 ms | 12 KB |
+| Trip | Miles | Stops | Fuel cost | New plan (OSRM + planning) | Repeat | Gzipped size |
+|---|---|---|---|---|---|---|
+| Chicago to Houston | 1,083 | 2 | $319.84 | 0.89 s (0.82 + 0.04) | 3 ms | 3.9 KB |
+| New York to Los Angeles | 2,811 | 6 | $860.64 | 1.36 s (1.25 + 0.11) | 7 ms | 11 KB |
+| Boston to San Diego | 3,050 | 7 | $967.22 | 1.20 s (1.08 + 0.12) | 8 ms | 12 KB |
 
-Almost all of the first-call time is the OSRM request, which varied between 0.7 and 2.2 s
-across runs on the public server.
+Almost all of the first-call time is the OSRM request, which varied between 0.7 and 2.9 s
+across runs on the public server. OSRM can also return a slightly different route over time,
+which changes the miles and cost, and gives a new plan.
 
 ## Configuration
 
-Settings come from the environment (see `.env.example`): `DEBUG`, `SECRET_KEY`,
+Settings come from environment variables; `.env.example` lists the common ones. The app does not
+read a `.env` file itself, but `docker compose` does: copy it to `.env` to set them there.
+Variables: `DEBUG`, `SECRET_KEY`,
 `ALLOWED_HOSTS`, `DATABASE_PATH`, `OSRM_URL`, `OSRM_TIMEOUT`, `STOP_PENALTY_USD`, `CORRIDOR_MILES`,
 `FUEL_TANK_MILES`, `FUEL_MPG`, and `WARM_START` (load the place index before gunicorn forks).
 
@@ -175,7 +188,41 @@ pytest
 ruff check . && ruff format --check .
 ```
 
-The tests do not use the network. OSRM responses are replayed from a recorded fixture.
+126 tests, no network: OSRM responses are replayed from a recorded fixture.
+`tests/test_requirements.py` has one test per line of the brief (USA-only input, tank range,
+CSV prices, 10 mpg cost, one routing call, the map page).
+
+### Test cases to try by hand
+
+With the server running, send these from Postman (all are in the collection) or curl:
+
+| # | Request | Expected |
+|---|---|---|
+| 1 | `Chicago, IL` to `Houston, TX` | 200, 1,083 mi, 2 stops (Marion IL, Texarkana TX), $319.84, `routing_calls: 1` |
+| 2 | The same request again | 200, same `plan_id`, `routing_calls: 0`, a few ms |
+| 3 | `GET /api/v1/plans/?origin=Chicago, IL&destination=Houston, TX` | 200, same plan as 1 |
+| 4 | `chicago, illinois` to `Houston, Texas` | 200, same plan as 1 |
+| 5 | `{"lat": 41.8781, "lng": -87.6298}` to `"29.7604,-95.3698"` | 200, coordinates work like city names |
+| 6 | `Miami, FL` to `Orlando, FL` (232 mi) | 200, 0 stops, fuel bought at the start only |
+| 7 | `New York, NY` to `Los Angeles, CA` | 200, 6 stops, every leg under 500 mi |
+| 8 | `Los Angeles, CA` to `New York, NY` | 200, `priced_from.estimated: true` (few CA stations) |
+| 9 | `Atlanta, GA` to `Denver, CO`, `stop_penalty` 0, then 25 | 5 stops $401.15, then 2 stops $421.54 |
+| 10 | `Washington, DC` to `Richmond, VA` | 200, priced from a Maryland station |
+| 11 | `Portland, OR` to `Phoenix, AZ` | 422 `no_fuel_coverage`, names the miles with no station |
+| 12 | `Honolulu, HI` to `Pearl City, HI` | 422 `no_fuel_coverage`, no routing call |
+| 13 | `Springfield` to `Houston, TX` | 400 `ambiguous_location`, lists the states |
+| 14 | `Toronto, ON`, or `43.65,-79.38` | 400 `unknown_location` (outside the USA) |
+| 15 | `Chicago, IL` to `Chicago, IL` | 400 `same_location` |
+| 16 | No `destination` | 400 `invalid_input` |
+| 17 | `stop_penalty` 101 or `true` | 400 `invalid_input` |
+| 18 | Body `{bad` | 400 `parse_error` |
+| 19 | Form-encoded body | 415 `unsupported_media_type` |
+| 20 | `GET /api/v1/plans/doesnotexist/` | 404 `not_found` |
+| 21 | Open `route.map_url` from case 1 | Map with the route and orange markers at the start and both stops |
+| 22 | `GET /health/` | `{"status": "ok", "stations": 6616}` |
+
+Every result above was checked against a running server. Live numbers depend on OSRM's route,
+so miles and cost can move slightly over time.
 
 ## Data
 
