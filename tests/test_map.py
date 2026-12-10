@@ -33,3 +33,8 @@ def test_map_url_is_absolute(client, stations, osrm):
         content_type="application/json",
     ).json()
     assert body["route"]["map_url"].startswith("http://testserver/plans/")
+
+
+def test_map_sends_origin_to_tile_server(client, db):
+    r = client.get("/plans/does-not-exist/map/")
+    assert r["Referrer-Policy"] == "strict-origin-when-cross-origin"
