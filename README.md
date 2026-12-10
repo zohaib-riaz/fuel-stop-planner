@@ -51,14 +51,14 @@ Response, trimmed (stops also carry `opis_id` and `location`):
 
 ```json
 {
-  "plan_id": "238bfc7c...",
+  "plan_id": "31e1bd11...",
   "origin": "Chicago, IL",
   "destination": "Houston, TX",
   "route": {
     "distance_miles": 1083.1,
     "duration_hours": 19.82,
     "geometry": {"type": "LineString", "coordinates": [[-87.68, 41.84], "..."]},
-    "map_url": "http://localhost:8000/plans/238bfc7c.../map/"
+    "map_url": "http://localhost:8000/plans/31e1bd11.../map/"
   },
   "fuel_stops": [
     {"type": "start", "route_mile": 0, "price_per_gallon": "3.079", "gallons": 8.24, "cost": "25.37",
@@ -104,6 +104,7 @@ Errors use one shape, `{"error": {"code": "...", "message": "..."}}`:
 | 429 | `throttled` | more than `PLAN_RATE_LIMIT` plan requests from one IP (default 60 a minute), with `Retry-After` |
 | 500 | `internal_error` | anything unexpected (logged) |
 | 502 | `routing_unavailable` | OSRM timed out or failed |
+| 503 | `no_station_data` | the server has no fuel prices loaded |
 
 ## How it works
 
@@ -119,9 +120,13 @@ prices or better geocoding the same request gets a new plan instead of a stale o
 The CSV has no coordinates, so city names are matched offline against the US Census Gazetteer
 (places, towns and townships), plus a small alias file for unincorporated truck-stop towns the
 Census does not list. When a state has several places with the same name far apart (Liberty,
-PA has two boroughs 170 miles apart), the station is left out rather than placed in the wrong
-one. 6,616 of the 6,626 US stations are placed. User input goes through the same lookup, so
-geocoding needs no external call. Coordinates are checked against the Census national boundary.
+PA has two boroughs 170 miles apart), the name is not guessed: the alias file settles it, with
+each such alias checked against the station's highway exit in the CSV (the Liberty station is
+on US-15, so it is the Tioga County one). Without an alias the station is left out. A bare city
+name prefers a city over a census-designated place of the same name elsewhere, so
+"New York" is New York, NY. 6,625 of the 6,626 US stations are placed. User input goes through
+the same lookup, so geocoding needs no external call. Coordinates are checked against the Census
+national boundary.
 
 ### Routing
 
@@ -140,7 +145,9 @@ Dynamic programming over (station, fuel in tank) in tenth-of-a-mile steps. It fi
 way to finish with the tank never empty or over capacity, counting each stop's fixed cost:
 `stop_penalty` plus the fuel to drive to the station and back. Each arrival keeps 0.1 mile in
 reserve so rounding can't leave the tank empty or overfill it; in practice a leg of up to 499.9
-miles is planned, and the cost is within about a cent per stop of the exact optimum.
+miles is planned. A stop that would only top up that reserve is dropped when skipping it is
+cheaper. Checked against an exact solver on
+3,000 hard random cases, all but one were within 5 cents of the optimum (the worst was $1.63).
 
 By default (`stop_penalty` 0) the plan is the cheapest way to fuel the trip, counting the fuel
 burned driving off the road to each station. `cheapest_possible_cost` is the floor: the same
@@ -204,7 +211,7 @@ pytest
 ruff check . && ruff format --check .
 ```
 
-141 tests, no network: OSRM responses are replayed from a recorded fixture.
+159 tests, no network: OSRM responses are replayed from a recorded fixture.
 `tests/test_requirements.py` has one test per line of the brief (USA-only input, tank range,
 CSV prices, 10 mpg cost, one routing call, the map page).
 
@@ -235,7 +242,7 @@ With the server running, send these from Postman (all are in the collection) or 
 | 19 | Form-encoded body | 415 `unsupported_media_type` |
 | 20 | `GET /api/v1/plans/doesnotexist/` | 404 `not_found` |
 | 21 | Open `route.map_url` from case 1 | Map with the route and orange markers at the start and all four stops |
-| 22 | `GET /health/` | `{"status": "ok", "stations": 6616}` |
+| 22 | `GET /health/` | `{"status": "ok", "stations": 6625}` |
 | 23 | More than 60 plan requests in a minute from one IP | 429 `throttled` with `Retry-After` |
 
 Every result above was checked against a running server. Live numbers depend on OSRM's route,
