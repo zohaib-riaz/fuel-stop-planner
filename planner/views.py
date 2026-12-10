@@ -1,4 +1,5 @@
 from django.http import JsonResponse
+from django.shortcuts import render
 from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -41,3 +42,11 @@ class PlanDetailView(APIView):
         if body is None:
             raise NotFound("No plan with that id.")
         return Response(with_map_url(request, body))
+
+
+def plan_map(request, plan_id):
+    body = get_plan(plan_id)
+    if body is None:
+        return render(request, "planner/map.html", {"title": "Plan not found"}, status=404)
+    title = f"{body['origin']} to {body['destination']}"
+    return render(request, "planner/map.html", {"plan": body, "title": title})
