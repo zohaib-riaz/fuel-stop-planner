@@ -85,7 +85,7 @@ def test_total_gallons_equals_distance():
     nodes, total = nodes_from([(0, 3.0), (300, 2.8), (700, 3.1)], 10), 1083.7
     plan = optimize(nodes, total, TANK, MPG)
     assert plan.total_gallons == pytest.approx(total / MPG)
-    assert plan.total_cost == pytest.approx(sum(p.cost for p in plan.purchases))
+    assert plan.total_cost == pytest.approx(sum(p.gallons * p.node.price for p in plan.purchases))
 
 
 def test_zero_penalty_close_to_exact_optimum():
@@ -193,3 +193,35 @@ def test_gap_message_gives_exact_miles():
     with pytest.raises(InfeasibleRoute) as e:
         optimize(nodes_from([(0, 3.0), (120.4, 3.0)]), 640.7, TANK, MPG)
     assert "mile 120.4 and mile 640.7" in str(e.value)
+
+
+def test_reserve_does_not_force_a_needless_stop():
+    nodes = [Node(0, 3.0, 0, "start"), Node(100, 3.5, 10, "A"), Node(499.95, 2.0, 10, "B")]
+    plan = optimize(nodes, 990, TANK, MPG)
+    assert [p.node.ref for p in plan.purchases] == ["start", "B"]
+    low, high, end = simulate(plan, nodes, 990)
+    assert low >= -1e-9 and high <= TANK / MPG + 1e-9 and end == pytest.approx(0, abs=1e-9)
+    assert plan.total_cost == pytest.approx(50 * 3.0 + 49.0 * 2.0)
+
+
+def test_penalised_plans_never_carry_a_reserve_sized_stop():
+    rng = random.Random(5)
+    for _ in range(400):
+        miles, pairs = 0.0, [(0.0, rng.uniform(2.5, 4.5))]
+        for _ in range(rng.randint(2, 10)):
+            miles += rng.choice([rng.uniform(0, 499.99), rng.uniform(499.8, 499.99)])
+            pairs.append((miles, rng.uniform(2.5, 4.5)))
+        total = miles + rng.uniform(1, 499.8)
+        nodes = nodes_from(pairs, rng.choice([1, 10, 25]))
+        try:
+            plan = optimize(nodes, total, TANK, MPG)
+        except InfeasibleRoute:
+            continue
+        low, high, end = simulate(plan, nodes, total)
+        assert low >= -1e-9 and high <= TANK / MPG + 1e-9 and end == pytest.approx(0, abs=1e-9)
+        assert all(p.gallons > 0.02 or p.node.ref == "start" for p in plan.purchases)
+
+
+def test_large_tank_settings_still_plan():
+    plan = optimize(nodes_from([(0, 3.0)]), 3500, 4000, MPG)
+    assert plan.total_gallons == pytest.approx(350)

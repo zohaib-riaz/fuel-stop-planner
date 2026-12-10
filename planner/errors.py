@@ -14,12 +14,17 @@ class SameLocation(Exception):
     pass
 
 
+class NoStationData(Exception):
+    pass
+
+
 ERRORS = [
     (LocationError, status.HTTP_400_BAD_REQUEST, None),
     (SameLocation, status.HTTP_400_BAD_REQUEST, "same_location"),
     (NoRouteError, status.HTTP_422_UNPROCESSABLE_ENTITY, "no_route"),
     (InfeasibleRoute, status.HTTP_422_UNPROCESSABLE_ENTITY, "no_fuel_coverage"),
     (RoutingUnavailable, status.HTTP_502_BAD_GATEWAY, "routing_unavailable"),
+    (NoStationData, status.HTTP_503_SERVICE_UNAVAILABLE, "no_station_data"),
 ]
 
 

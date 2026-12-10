@@ -8,13 +8,13 @@ from django.conf import settings
 from fueldata.models import current_version, load_station_arrays
 from fueldata.places import COORDS, parse_location
 from planner.corridor import stations_along
-from planner.errors import SameLocation
+from planner.errors import NoStationData, SameLocation
 from planner.geo import haversine, simplify
 from planner.models import TripPlan
 from planner.optimizer import InfeasibleRoute, Node, optimize
 from planner.routing import route_between
 
-PLAN_FORMAT = "4"
+PLAN_FORMAT = "5"
 START_WINDOW_MILES = 15
 START_MAX_DISTANCE_MILES = 75
 
@@ -43,7 +43,7 @@ def plan_key(origin, destination, stop_penalty, version):
         [
             f"{origin[0]:.4f},{origin[1]:.4f}",
             f"{destination[0]:.4f},{destination[1]:.4f}",
-            f"{stop_penalty:g}",
+            repr(float(stop_penalty)),
             version,
             PLAN_FORMAT,
             f"{settings.CORRIDOR_MILES:g}",
@@ -145,7 +145,7 @@ def _meta(started, cached, routing_calls=0):
 
 def _nearest_station(origin, stations):
     if len(stations.prices) == 0:
-        raise InfeasibleRoute(0, 0, "No fuel stations are loaded.")
+        raise NoStationData("No fuel prices are loaded on the server.")
     dists = haversine(origin[0], origin[1], stations.lat, stations.lng)
     idx = int(np.argmin(dists))
     return idx, float(dists[idx])

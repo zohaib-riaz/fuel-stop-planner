@@ -142,7 +142,7 @@ def test_map_page_draws_the_route_and_every_stop(client, stations, osrm):
             assert stop["name"].replace("&", "\\u0026") in html
 
 
-def test_default_plan_is_the_cheapest_fuel_plan(client, stations, osrm):
+def test_default_plan_has_no_stop_penalty(client, stations, osrm):
     default = plan(client)
     explicit = plan(client, stop_penalty=0)
     assert default["summary"]["stop_penalty"] == 0

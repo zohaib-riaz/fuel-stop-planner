@@ -29,12 +29,16 @@ class Command(BaseCommand):
         rows = 0
         for r in csv.DictReader(raw.decode("utf-8-sig").splitlines()):
             rows += 1
+            if None in r.values():
+                continue
             state = r["State"].strip()
             if state not in STATES:
                 continue
             try:
                 opis_id, price = int(r["OPIS Truckstop ID"]), Decimal(r["Retail Price"].strip())
             except (ValueError, InvalidOperation):
+                continue
+            if not price.is_finite() or price <= 0:
                 continue
             if opis_id in stations and stations[opis_id].price <= price:
                 continue

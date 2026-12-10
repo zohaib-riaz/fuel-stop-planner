@@ -165,12 +165,16 @@ class PlaceIndex:
                 if hit:
                     return hit
         key = normalize_name(text)
-        matches = {}
+        matches, ranks = {}, {}
         for code in STATES:
             entries = [e for e in self._entries.get((code, key), []) if e[0] < TOWNSHIP]
             hit = self._resolve(entries)
             if hit is not None and hit is not SEVERAL:
-                matches[code] = hit
+                matches[code], ranks[code] = hit, min(e[0] for e in entries)
+        if len(matches) > 1:
+            # A city beats a census-designated place of the same name in another state.
+            best = min(ranks.values())
+            matches = {c: hit for c, hit in matches.items() if ranks[c] == best}
         if len(matches) > 1:
             raise AmbiguousPlace(text, sorted(matches))
         return self._found(next(iter(matches.values()), None), text)
@@ -186,7 +190,8 @@ class PlaceIndex:
         top = min(e[0] for e in entries)
         pts = np.array([(lat, lng) for r, lat, lng in entries if r == top])
         if np.ptp(pts[:, 0]) * 69 + np.ptp(pts[:, 1]) * 53 > SAME_PLACE_MILES:
-            return SEVERAL
+            aliases = [e for e in entries if e[0] == ALIAS]
+            return PlaceIndex._resolve(aliases) if aliases and top != ALIAS else SEVERAL
         lat, lng = pts.mean(axis=0)
         return round(float(lat), 6), round(float(lng), 6)
 

@@ -46,3 +46,23 @@ def test_station_arrays_only_matched(imported):
 
 def test_health_counts_matched_stations(imported, client):
     assert client.get("/health/").json() == {"status": "ok", "stations": 4}
+
+
+def test_bad_rows_are_skipped(db, tmp_path):
+    header = "OPIS Truckstop ID,Truckstop Name,Address,City,State,Rack ID,Retail Price"
+    rows = [
+        "1,GOOD,I-80 EXIT 1,Chicago,IL,1,3.10",
+        "1,NAN DUPLICATE,I-80 EXIT 1,Chicago,IL,1,NaN",
+        "2,NEGATIVE,I-80 EXIT 2,Chicago,IL,1,-1",
+        "3,ZERO,I-80 EXIT 3,Chicago,IL,1,0",
+        "4,INFINITE,I-80 EXIT 4,Chicago,IL,1,Infinity",
+        "5,SHORT,I-80 EXIT 5",
+        "6,ALSO GOOD,I-80 EXIT 6,Chicago,IL,1,2.95",
+    ]
+    path = tmp_path / "prices.csv"
+    path.write_text("\n".join([header, *rows]) + "\n")
+    call_command("import_fuel_prices", str(path), verbosity=0)
+    assert dict(Station.objects.values_list("opis_id", "price")) == {
+        1: Decimal("3.10"),
+        6: Decimal("2.95"),
+    }

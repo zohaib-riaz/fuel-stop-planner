@@ -62,7 +62,7 @@ def optimize(nodes, total_miles, tank_miles, mpg):
         raise InfeasibleRoute(nodes[i].mile, end)
 
     levels = np.arange(tank + 1)
-    choice = np.full((len(nodes), levels.size), -1, dtype=np.int16)
+    choice = np.full((len(nodes), levels.size), -1, dtype=np.int32)
     after = np.zeros(levels.size)  # cost-to-go at the destination: arriving with any fuel is fine
 
     for i in range(len(nodes) - 1, -1, -1):
@@ -76,32 +76,69 @@ def optimize(nodes, total_miles, tank_miles, mpg):
         choice[i] = np.where(use, np.append(best_g[1:], -1), -1)
         after = np.where(use, buy, reach)
 
-    purchases, level, fuel = [], 0, 0.0
-    for i, node in enumerate(nodes):
+    bought, level, fuel = {}, 0, 0.0
+    for i in range(len(nodes)):
         g = int(choice[i, level])
         if g >= 0:
             target = g / UNITS_PER_MILE
             if target > fuel:
-                purchases.append([node, (target - fuel) / mpg])
+                bought[i] = (target - fuel) / mpg
                 fuel = target
             level = g
         level -= int(legs[i])
         fuel -= exact[i]
 
+    _drop_reserve_stops(nodes, bought, exact, mpg)
     # The reserve leaves a little fuel at the end; take it back from the last purchases.
-    spare = fuel / mpg
-    for p in reversed(purchases):
-        cut = min(spare, p[1])
-        p[1] -= cut
+    spare = (sum(bought.values()) * mpg - exact.sum()) / mpg
+    for i in sorted(bought, reverse=True):
+        cut = min(spare, bought[i])
+        bought[i] -= cut
         spare -= cut
-    purchases = [p for p in purchases if p[1] > 1e-9]
 
-    result = [Purchase(n, gal, gal * n.price) for n, gal in purchases]
+    result = [
+        Purchase(nodes[i], gal, gal * nodes[i].price)
+        for i, gal in sorted(bought.items())
+        if gal > 1e-9
+    ]
     return FuelPlan(
         purchases=result,
         total_gallons=sum(p.gallons for p in result),
         total_cost=sum(p.cost for p in result),
     )
+
+
+def _drop_reserve_stops(nodes, bought, exact, mpg):
+    """Remove stops that only top up the 0.1-mile reserve when skipping them is cheaper.
+
+    The skipped fuel is bought at the next stop instead, so its fill level is unchanged;
+    the drop is kept only if the tank stays above empty on the way there.
+    """
+    reserve_gallons = 2 / UNITS_PER_MILE / mpg
+    changed = True
+    while changed:
+        changed = False
+        arrive, fuel = [], 0.0
+        for i, leg in enumerate(exact):
+            fuel += bought.get(i, 0.0) * mpg - leg
+            arrive.append(fuel)
+        stops = sorted(bought)
+        for k, i in enumerate(stops[1:], 1):
+            gal = bought[i]
+            if gal > reserve_gallons:
+                continue
+            nxt = stops[k + 1] if k + 1 < len(stops) else None
+            until = nxt if nxt is not None else len(exact)
+            if min(arrive[i:until]) < gal * mpg - 1e-9:
+                continue
+            later_price = nodes[nxt].price if nxt is not None else 0.0
+            if gal * (later_price - nodes[i].price) - nodes[i].stop_cost >= 0:
+                continue
+            del bought[i]
+            if nxt is not None:
+                bought[nxt] += gal
+            changed = True
+            break
 
 
 def _suffix_argmin(values):
