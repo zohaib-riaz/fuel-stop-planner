@@ -1,5 +1,4 @@
 import csv
-import math
 import re
 import unicodedata
 from collections import defaultdict
@@ -9,7 +8,8 @@ import numpy as np
 from django.conf import settings
 from scipy.spatial import cKDTree
 
-EARTH_RADIUS_MILES = 3958.8
+from planner.geo import chord, to_xyz
+
 USA_TOLERANCE_MILES = 25
 SAME_PLACE_MILES = 15
 
@@ -75,15 +75,6 @@ def name_keys(name, keep_suffix=False):
     if base != name or short != base and "-" in short or re.search(r"-.+ (County|Parish)$", short):
         keys.add(re.split(r"[-/]", short)[0])
     return {normalize_name(k) for k in keys}
-
-
-def to_xyz(lat, lng):
-    lat, lng = np.radians(lat), np.radians(lng)
-    return np.column_stack([np.cos(lat) * np.cos(lng), np.cos(lat) * np.sin(lng), np.sin(lat)])
-
-
-def chord(miles):
-    return 2 * math.sin(miles / EARTH_RADIUS_MILES / 2)
 
 
 def state_code(text):
