@@ -115,3 +115,17 @@ def test_long_input_not_echoed_in_full():
     with pytest.raises(LocationError) as e:
         parse_location("x" * 5000 + ", TX")
     assert len(str(e.value)) < 300
+
+
+@pytest.mark.parametrize("lat", [10**400, -(10**400)])
+def test_huge_integer_coordinate_is_a_location_error(lat):
+    with pytest.raises(LocationError):
+        parse_location({"lat": lat, "lng": -87.6})
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Chicago, IL, USA", "Chicago, IL, US", "Chicago IL USA", "Chicago, Illinois, United States"],
+)
+def test_trailing_country_is_ignored(places, text):
+    assert places.lookup(text) == places.lookup("Chicago, IL")

@@ -94,8 +94,8 @@ def test_zero_penalty_close_to_exact_optimum():
         nodes, total = random_case(rng, 0)
         plan = optimize(nodes, total, TANK, MPG)
         best = exact_cost(nodes, total)
-        # the one-mile arrival reserve costs at most 0.1 gal at the price spread per stop
-        assert best - 1e-6 <= plan.total_cost <= best + 0.1 * 2.0 * len(plan.purchases)
+        # the 0.1-mile arrival reserve costs at most 0.01 gal at the price spread per stop
+        assert best - 1e-6 <= plan.total_cost <= best + 0.01 * 2.0 * len(plan.purchases) + 1e-6
 
 
 def test_more_penalty_never_more_stops():
@@ -179,3 +179,17 @@ def test_fractional_miles_never_overfill_or_run_dry():
             pos = n.mile
         assert fuel - (total - pos) / MPG == pytest.approx(0, abs=1e-9)
         assert all(p.gallons > 0 for p in plan.purchases)
+
+
+@pytest.mark.parametrize("leg", [499.4, 499.5, 499.8, 499.85])
+def test_almost_full_tank_leg_is_feasible(leg):
+    nodes = nodes_from([(0, 3.0), (leg, 2.0)])
+    plan = optimize(nodes, leg + 300, TANK, MPG)
+    low, high, end = simulate(plan, nodes, leg + 300)
+    assert low >= -1e-9 and high <= TANK / MPG + 1e-9 and end == pytest.approx(0, abs=1e-9)
+
+
+def test_gap_message_gives_exact_miles():
+    with pytest.raises(InfeasibleRoute) as e:
+        optimize(nodes_from([(0, 3.0), (120.4, 3.0)]), 640.7, TANK, MPG)
+    assert "mile 120.4 and mile 640.7" in str(e.value)

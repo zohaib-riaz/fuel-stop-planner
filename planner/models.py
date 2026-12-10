@@ -11,3 +11,11 @@ class TripPlan(models.Model):
 
     def __str__(self):
         return f"{self.origin} -> {self.destination}"
+
+
+class StoredRoute(models.Model):
+    id = models.CharField(primary_key=True, max_length=40)
+    distance_miles = models.FloatField()
+    duration_hours = models.FloatField()
+    points = models.BinaryField()
+    created_at = models.DateTimeField(auto_now_add=True)

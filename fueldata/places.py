@@ -90,6 +90,9 @@ def state_code(text):
 
 
 SEVERAL = object()
+COUNTRY_SUFFIX = re.compile(
+    r"[,\s]+(u\.?s\.?a?\.?|united states(?: of america)?)\s*$", re.IGNORECASE
+)
 
 
 class Border:
@@ -151,7 +154,7 @@ class PlaceIndex:
         return self._resolve(self._entries.get((code, normalize_name(city)), []))
 
     def lookup(self, text):
-        text = text.strip()
+        text = COUNTRY_SUFFIX.sub("", text.strip()) or text.strip()
         if "," in text:
             city, _, state = text.rpartition(",")
             return self._found(self._match(city, state), text)
@@ -232,7 +235,10 @@ def parse_location(value):
         return get_places().lookup(value)
     else:
         raise LocationError("Location must be 'City, ST', 'lat,lng' or {'lat', 'lng'}.")
-    lat, lng = float(lat), float(lng)
+    try:
+        lat, lng = float(lat), float(lng)
+    except OverflowError:
+        raise LocationError("Coordinates are out of range.") from None
     if not (-90 <= lat <= 90 and -180 <= lng <= 180) or not get_places().in_usa(lat, lng):
         raise LocationError(f"{lat},{lng} is outside the USA.")
     return lat, lng

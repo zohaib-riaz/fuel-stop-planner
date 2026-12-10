@@ -38,3 +38,12 @@ def test_map_url_is_absolute(client, stations, osrm):
 def test_map_sends_origin_to_tile_server(client, db):
     r = client.get("/plans/does-not-exist/map/")
     assert r["Referrer-Policy"] == "strict-origin-when-cross-origin"
+
+
+def test_map_page_cannot_be_framed(client, stations, osrm):
+    body = client.post(
+        "/api/v1/plans/",
+        {"origin": "Chicago, IL", "destination": "Houston, TX"},
+        content_type="application/json",
+    ).json()
+    assert client.get(body["route"]["map_url"])["X-Frame-Options"] == "DENY"

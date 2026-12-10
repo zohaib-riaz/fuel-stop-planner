@@ -1,4 +1,5 @@
 import logging
+import math
 
 from django.core.exceptions import RequestDataTooBig
 from rest_framework import exceptions, status
@@ -58,4 +59,7 @@ def handler(exc, context):
     if found is None:
         log.exception("Unhandled error", exc_info=exc)
         found = 500, error_body("internal_error", "Something went wrong on our side.")
-    return Response(found[1], status=found[0])
+    response = Response(found[1], status=found[0])
+    if isinstance(exc, exceptions.Throttled) and exc.wait:
+        response["Retry-After"] = str(math.ceil(exc.wait))
+    return response

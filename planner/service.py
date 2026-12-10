@@ -12,9 +12,9 @@ from planner.errors import SameLocation
 from planner.geo import haversine, simplify
 from planner.models import TripPlan
 from planner.optimizer import InfeasibleRoute, Node, optimize
-from planner.routing import fetch_route
+from planner.routing import route_between
 
-PLAN_FORMAT = "2"
+PLAN_FORMAT = "3"
 START_WINDOW_MILES = 15
 START_MAX_DISTANCE_MILES = 75
 
@@ -78,7 +78,7 @@ def build_plan(origin, destination, stop_penalty):
             f"(nearest station is {nearest:.0f} miles away).",
         )
     routing_started = time.perf_counter()
-    route = fetch_route(start_at, end_at)
+    route, called = route_between(start_at, end_at)
     routed = time.perf_counter()
     candidates = stations_along(route, stations, settings.CORRIDOR_MILES)
     start = _start_node(start_at, candidates, stations)
@@ -122,7 +122,7 @@ def build_plan(origin, destination, stop_penalty):
             "body": body,
         },
     )
-    meta = _meta(started, cached=False)
+    meta = _meta(started, cached=False, routing_calls=int(called))
     meta["timings_ms"] = {
         "routing": round((routed - routing_started) * 1000, 1),
         "planning": round((time.perf_counter() - routed) * 1000, 1),
@@ -130,9 +130,9 @@ def build_plan(origin, destination, stop_penalty):
     return {**body, "meta": meta}
 
 
-def _meta(started, cached):
+def _meta(started, cached, routing_calls=0):
     return {
-        "routing_calls": 0 if cached else 1,
+        "routing_calls": routing_calls,
         "cached": cached,
         "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
     }

@@ -5,7 +5,8 @@ where to buy fuel along it, and what the trip costs in fuel.
 
 - 500-mile tank, 10 mpg (both in settings)
 - Prices from the supplied OPIS truck-stop CSV
-- One call to a free routing API (OSRM) per new trip, zero for a trip already planned
+- One call to a free routing API (OSRM) per new start and finish pair; zero for a trip already
+  planned, or the same trip with a different `stop_penalty`
 - A map page for every plan, plus a Postman collection that draws the map in the Visualize tab
 
 ## Quick start
@@ -41,7 +42,7 @@ Import `postman/fuel-stop-planner.postman_collection.json` and run the requests.
 {"origin": "Chicago, IL", "destination": "Houston, TX", "stop_penalty": 10}
 ```
 
-`origin` and `destination` accept `"City, ST"`, `"City, State"`, `"lat,lng"` or
+`origin` and `destination` accept `"City, ST"`, `"City, State"` (a trailing `, USA` is fine), `"lat,lng"` or
 `{"lat": .., "lng": ..}` (the object form is POST only). State names and case don't matter:
 `"chicago, illinois"` is the same trip. `stop_penalty` is optional (dollars, 0 to 100,
 default 10), see below.
@@ -60,18 +61,18 @@ Response, trimmed (stops also carry `opis_id` and `location`):
     "map_url": "http://localhost:8000/plans/b4c04792.../map/"
   },
   "fuel_stops": [
-    {"type": "start", "route_mile": 0, "price_per_gallon": "3.079", "gallons": 31.4, "cost": "96.68",
+    {"type": "start", "route_mile": 0, "price_per_gallon": "3.079", "gallons": 31.31, "cost": "96.40",
      "priced_from": {"name": "QUIKTRIP #7205", "city": "Lansing", "state": "IL", "distance_miles": 20.1,
                      "estimated": false}},
     {"type": "station", "name": "HUCKS FOOD & FUEL #379", "city": "Marion", "state": "IL",
-     "route_mile": 313.0, "detour_miles": 1.0, "price_per_gallon": "2.929", "gallons": 47.5, "cost": "139.12"},
+     "route_mile": 313.0, "detour_miles": 1.0, "price_per_gallon": "2.929", "gallons": 47.52, "cost": "139.18"},
     {"type": "station", "name": "RACETRAC #2641", "city": "Texarkana", "state": "TX",
-     "route_mile": 788.2, "detour_miles": 0.5, "price_per_gallon": "2.857", "gallons": 29.41, "cost": "84.04"}
+     "route_mile": 788.2, "detour_miles": 0.5, "price_per_gallon": "2.857", "gallons": 29.48, "cost": "84.24"}
   ],
-  "summary": {"total_gallons": 108.31, "total_cost": "319.84", "cheapest_possible_cost": "317.77",
+  "summary": {"total_gallons": 108.31, "total_cost": "319.82", "cheapest_possible_cost": "317.75",
               "stop_count": 2, "mpg": 10.0, "tank_range_miles": 500},
-  "meta": {"routing_calls": 1, "cached": false, "elapsed_ms": 1226.9,
-           "timings_ms": {"routing": 1185.0, "planning": 41.9}}
+  "meta": {"routing_calls": 1, "cached": false, "elapsed_ms": 1059.0,
+           "timings_ms": {"routing": 988.2, "planning": 62.3}}
 }
 ```
 
@@ -96,6 +97,7 @@ Errors use one shape, `{"error": {"code": "...", "message": "..."}}`:
 | 415 | `unsupported_media_type` | body is not JSON |
 | 422 | `no_route` | OSRM has no drivable route |
 | 422 | `no_fuel_coverage` | a stretch longer than the tank range has no station, or no station is within 500 miles of the start (Hawaii, Alaska) |
+| 429 | `throttled` | more than `PLAN_RATE_LIMIT` plan requests from one IP (default 60 a minute), with `Retry-After` |
 | 500 | `internal_error` | anything unexpected (logged) |
 | 502 | `routing_unavailable` | OSRM timed out or failed |
 
@@ -120,6 +122,8 @@ geocoding needs no external call. Coordinates are checked against the Census nat
 ### Routing
 
 One OSRM request with the full route geometry. Nothing else in a request leaves the process.
+The route is stored by its start and finish, so asking for the same trip with another
+`stop_penalty`, or after new prices are loaded, plans again without calling OSRM.
 
 ### Corridor
 
@@ -128,16 +132,17 @@ within 10 miles of the road is a candidate, with its mile marker and its distanc
 
 ### Optimizer
 
-Dynamic programming over (station, fuel in tank) in one-mile steps. It finds the cheapest way to
-finish with the tank never empty or over capacity, counting each stop's fixed cost:
-`stop_penalty` plus the fuel to drive to the station and back. Each arrival keeps one mile in
-reserve so whole-mile rounding can't leave the tank empty or overfill it.
+Dynamic programming over (station, fuel in tank) in tenth-of-a-mile steps. It finds the cheapest
+way to finish with the tank never empty or over capacity, counting each stop's fixed cost:
+`stop_penalty` plus the fuel to drive to the station and back. Each arrival keeps 0.1 mile in
+reserve so rounding can't leave the tank empty or overfill it; in practice a leg of up to 499.9
+miles is planned, and the cost is within about a cent per stop of the exact optimum.
 
 `cheapest_possible_cost` is the floor: the same search with no stop penalty and no detour cost,
 so it is the least the fuel itself can cost on this route. With `stop_penalty` 0 the plan can sit
-slightly above it, because detours still count (Atlanta to Denver: $401.15 against $400.65). The
+slightly above it, because detours still count (Atlanta to Denver: $401.11 against $400.65). The
 default of $10 trades a few dollars for not stopping every 80 miles to top up. Planning takes
-about 40 ms for 1,000 miles and 110 ms for 3,000 miles after the routing call.
+about 60 ms for 1,000 miles and 165 ms for 3,000 miles after the routing call.
 
 ## Assumptions
 
@@ -148,6 +153,7 @@ about 40 ms for 1,000 miles and 110 ms for 3,000 miles after the routing call.
   before calling OSRM.
 - Station locations are city-level, because the CSV has no coordinates or ZIP codes.
 - Detour distance changes which station is picked, but is not added to the gallons or cost.
+- `price_per_gallon` is shown to 3 decimals, but costs use the full CSV price (up to 8 decimals).
 - Per-stop gallons and costs are rounded for display; `total_cost` is the sum of the rounded
   stop costs and `total_gallons` is the trip distance divided by mpg.
 - The CSV has no stations in Alaska, Hawaii or DC. DC trips use nearby VA and MD stations.
@@ -165,13 +171,14 @@ On a laptop, against the public OSRM server:
 
 | Trip | Miles | Stops | Fuel cost | New plan (OSRM + planning) | Repeat | Gzipped size |
 |---|---|---|---|---|---|---|
-| Chicago to Houston | 1,083 | 2 | $319.84 | 0.89 s (0.82 + 0.04) | 3 ms | 3.9 KB |
-| New York to Los Angeles | 2,811 | 6 | $860.64 | 1.36 s (1.25 + 0.11) | 7 ms | 11 KB |
-| Boston to San Diego | 3,050 | 7 | $967.22 | 1.20 s (1.08 + 0.12) | 8 ms | 12 KB |
+| Chicago to Houston | 1,083 | 2 | $319.82 | 1.06 s (0.99 + 0.06) | 3 ms | 3.9 KB |
+| New York to Los Angeles | 2,811 | 6 | $860.60 | 1.41 s (1.25 + 0.15) | 5 ms | 11 KB |
+| Boston to San Diego | 3,050 | 7 | $967.10 | 1.32 s (1.15 + 0.16) | 6 ms | 12 KB |
 
 Almost all of the first-call time is the OSRM request, which varied between 0.7 and 2.9 s
 across runs on the public server. OSRM can also return a slightly different route over time,
-which changes the miles and cost, and gives a new plan.
+which changes the miles and cost, and gives a new plan. The same trip with a different
+`stop_penalty` reuses the stored route: about 80 to 170 ms with no OSRM call.
 
 ## Configuration
 
@@ -179,7 +186,8 @@ Settings come from environment variables; `.env.example` lists the common ones. 
 read a `.env` file itself, but `docker compose` does: copy it to `.env` to set them there.
 Variables: `DEBUG`, `SECRET_KEY`,
 `ALLOWED_HOSTS`, `DATABASE_PATH`, `OSRM_URL`, `OSRM_TIMEOUT`, `STOP_PENALTY_USD`, `CORRIDOR_MILES`,
-`FUEL_TANK_MILES`, `FUEL_MPG`, and `WARM_START` (load the place index before gunicorn forks).
+`FUEL_TANK_MILES`, `FUEL_MPG`, `PLAN_RATE_LIMIT` (e.g. `60/min`, empty to turn off; counted per
+worker process), and `WARM_START` (load the place index before gunicorn forks).
 
 ## Tests
 
@@ -188,7 +196,7 @@ pytest
 ruff check . && ruff format --check .
 ```
 
-126 tests, no network: OSRM responses are replayed from a recorded fixture.
+141 tests, no network: OSRM responses are replayed from a recorded fixture.
 `tests/test_requirements.py` has one test per line of the brief (USA-only input, tank range,
 CSV prices, 10 mpg cost, one routing call, the map page).
 
@@ -198,15 +206,15 @@ With the server running, send these from Postman (all are in the collection) or 
 
 | # | Request | Expected |
 |---|---|---|
-| 1 | `Chicago, IL` to `Houston, TX` | 200, 1,083 mi, 2 stops (Marion IL, Texarkana TX), $319.84, `routing_calls: 1` |
+| 1 | `Chicago, IL` to `Houston, TX` | 200, 1,083 mi, 2 stops (Marion IL, Texarkana TX), $319.82, `routing_calls: 1` |
 | 2 | The same request again | 200, same `plan_id`, `routing_calls: 0`, a few ms |
 | 3 | `GET /api/v1/plans/?origin=Chicago, IL&destination=Houston, TX` | 200, same plan as 1 |
-| 4 | `chicago, illinois` to `Houston, Texas` | 200, same plan as 1 |
+| 4 | `chicago, illinois` to `Houston, Texas`, or `Chicago, IL, USA` | 200, same plan as 1 |
 | 5 | `{"lat": 41.8781, "lng": -87.6298}` to `"29.7604,-95.3698"` | 200, coordinates work like city names |
 | 6 | `Miami, FL` to `Orlando, FL` (232 mi) | 200, 0 stops, fuel bought at the start only |
 | 7 | `New York, NY` to `Los Angeles, CA` | 200, 6 stops, every leg under 500 mi |
 | 8 | `Los Angeles, CA` to `New York, NY` | 200, `priced_from.estimated: true` (few CA stations) |
-| 9 | `Atlanta, GA` to `Denver, CO`, `stop_penalty` 0, then 25 | 5 stops $401.15, then 2 stops $421.54 |
+| 9 | `Atlanta, GA` to `Denver, CO`, `stop_penalty` 0, then 25 | 5 stops $401.11, then 2 stops $421.53; the second makes no routing call |
 | 10 | `Washington, DC` to `Richmond, VA` | 200, priced from a Maryland station |
 | 11 | `Portland, OR` to `Phoenix, AZ` | 422 `no_fuel_coverage`, names the miles with no station |
 | 12 | `Honolulu, HI` to `Pearl City, HI` | 422 `no_fuel_coverage`, no routing call |
@@ -220,6 +228,7 @@ With the server running, send these from Postman (all are in the collection) or 
 | 20 | `GET /api/v1/plans/doesnotexist/` | 404 `not_found` |
 | 21 | Open `route.map_url` from case 1 | Map with the route and orange markers at the start and both stops |
 | 22 | `GET /health/` | `{"status": "ok", "stations": 6616}` |
+| 23 | More than 60 plan requests in a minute from one IP | 429 `throttled` with `Retry-After` |
 
 Every result above was checked against a running server. Live numbers depend on OSRM's route,
 so miles and cost can move slightly over time.

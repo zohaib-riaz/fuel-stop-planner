@@ -58,7 +58,7 @@ def test_price_reload_invalidates_stored_plans(client, stations, osrm, tmp_path)
     call_command("import_fuel_prices", str(path), verbosity=0)
     second = post(client, TRIP).json()
     assert second["plan_id"] != first["plan_id"]
-    assert second["meta"]["routing_calls"] == 1 and osrm.calls == 2
+    assert second["meta"]["routing_calls"] == 0 and osrm.calls == 1
     assert bought not in [s.get("opis_id") for s in second["fuel_stops"]]
 
 
@@ -285,3 +285,28 @@ def test_place_data_change_gives_new_plans(client, stations, osrm, monkeypatch):
     monkeypatch.setattr(places, "data_digest", lambda: "changed")
     call_command("import_fuel_prices", verbosity=0)
     assert post(client, TRIP).json()["plan_id"] != first
+
+
+def test_changing_only_the_penalty_reuses_the_route(client, stations, osrm):
+    first = post(client, TRIP).json()
+    second = post(client, {**TRIP, "stop_penalty": 25}).json()
+    assert second["plan_id"] != first["plan_id"]
+    assert second["meta"]["routing_calls"] == 0 and second["meta"]["cached"] is False
+    assert second["route"] == {**first["route"], "map_url": second["route"]["map_url"]}
+    assert osrm.calls == 1
+
+
+def test_routing_failure_is_not_cached(client, stations, osrm):
+    osrm.exc = requests.Timeout()
+    assert post(client, TRIP).status_code == 502
+    osrm.exc = None
+    assert post(client, TRIP).status_code == 200
+    assert osrm.calls == 2
+
+
+def test_plan_requests_are_rate_limited(client, stations, osrm, settings):
+    settings.PLAN_RATE_LIMIT = "2/min"
+    assert [post(client, TRIP).status_code for _ in range(3)] == [200, 200, 429]
+    r = post(client, TRIP)
+    assert r.json()["error"]["code"] == "throttled" and "Retry-After" in r
+    assert client.get("/health/").status_code == 200
