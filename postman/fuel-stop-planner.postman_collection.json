@@ -1,0 +1,875 @@
+{
+  "info": {
+    "name": "Fuel Stop Planner",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Plan cheap fuel stops on a US road trip. Open the Visualize tab on plan responses to see the map."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8000"
+    },
+    {
+      "key": "planId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/health/",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "health",
+            ""
+          ]
+        }
+      }
+    },
+    {
+      "name": "Plans",
+      "item": [
+        {
+          "name": "Chicago to Houston",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"one routing call or cached\", () => pm.expect(body.meta.routing_calls).to.be.at.most(1));",
+                  "if (body.plan_id) pm.collectionVariables.set(\"planId\", body.plan_id);",
+                  "",
+                  "const template = `",
+                  "<link rel=\"stylesheet\" href=\"https://unpkg.com/leaflet@1.9.4/dist/leaflet.css\">",
+                  "<script src=\"https://unpkg.com/leaflet@1.9.4/dist/leaflet.js\"></script>",
+                  "<style>",
+                  "  body { margin: 0; font: 13px system-ui, sans-serif; }",
+                  "  #bar { padding: 8px 12px; background: #1b1e23; color: #e8eaed; }",
+                  "  #map { height: 520px; }",
+                  "  table { border-collapse: collapse; width: 100%; }",
+                  "  td, th { padding: 4px 8px; border-bottom: 1px solid #ddd; text-align: left; }",
+                  "</style>",
+                  "<div id=\"bar\"></div>",
+                  "<div id=\"map\"></div>",
+                  "<table id=\"stops\"><tr><th>#</th><th>Where</th><th>Mile</th><th>Gallons</th><th>$/gal</th><th>Cost</th></tr></table>",
+                  "<script>",
+                  "pm.getData((err, plan) => {",
+                  "  const s = plan.summary;",
+                  "  document.getElementById(\"bar\").textContent =",
+                  "    plan.route.distance_miles + \" mi | \" + s.stop_count + \" stops | \" + s.total_gallons +",
+                  "    \" gal | $\" + s.total_cost + \" (cheapest possible $\" + s.cheapest_possible_cost + \")\";",
+                  "  const map = L.map(\"map\");",
+                  "  L.tileLayer(\"https://tile.openstreetmap.org/{z}/{x}/{y}.png\",",
+                  "    { attribution: \"&copy; OpenStreetMap contributors\" }).addTo(map);",
+                  "  const line = L.polyline(plan.route.geometry.coordinates.map(c => [c[1], c[0]]), { weight: 5 }).addTo(map);",
+                  "  map.fitBounds(line.getBounds());",
+                  "  const table = document.getElementById(\"stops\");",
+                  "  plan.fuel_stops.forEach((stop, i) => {",
+                  "    const where = stop.type === \"start\" ? \"Start (\" + stop.priced_from.name + \")\" : stop.name + \", \" + stop.city + \" \" + stop.state;",
+                  "    L.circleMarker([stop.location.lat, stop.location.lng], { radius: 7, color: \"#e67e22\" })",
+                  "      .addTo(map).bindPopup(document.createTextNode(where));",
+                  "    const row = table.insertRow();",
+                  "    [i + 1, where, stop.route_mile, stop.gallons, stop.price_per_gallon, stop.cost]",
+                  "      .forEach(v => { row.insertCell().textContent = v; });",
+                  "  });",
+                  "});",
+                  "</script>`;",
+                  "if (body.route) pm.visualizer.set(template, body);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"origin\": \"Chicago, IL\",\n  \"destination\": \"Houston, TX\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/plans/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "plans",
+                ""
+              ]
+            }
+          }
+        },
+        {
+          "name": "Chicago to Houston (again, stored)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"served from stored plan\", () => {",
+                  "  pm.expect(body.meta.cached).to.eql(true);",
+                  "  pm.expect(body.meta.routing_calls).to.eql(0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"origin\": \"Chicago, IL\",\n  \"destination\": \"Houston, TX\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/plans/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "plans",
+                ""
+              ]
+            }
+          }
+        },
+        {
+          "name": "New York to Los Angeles",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"one routing call or cached\", () => pm.expect(body.meta.routing_calls).to.be.at.most(1));",
+                  "if (body.plan_id) pm.collectionVariables.set(\"planId\", body.plan_id);",
+                  "",
+                  "const template = `",
+                  "<link rel=\"stylesheet\" href=\"https://unpkg.com/leaflet@1.9.4/dist/leaflet.css\">",
+                  "<script src=\"https://unpkg.com/leaflet@1.9.4/dist/leaflet.js\"></script>",
+                  "<style>",
+                  "  body { margin: 0; font: 13px system-ui, sans-serif; }",
+                  "  #bar { padding: 8px 12px; background: #1b1e23; color: #e8eaed; }",
+                  "  #map { height: 520px; }",
+                  "  table { border-collapse: collapse; width: 100%; }",
+                  "  td, th { padding: 4px 8px; border-bottom: 1px solid #ddd; text-align: left; }",
+                  "</style>",
+                  "<div id=\"bar\"></div>",
+                  "<div id=\"map\"></div>",
+                  "<table id=\"stops\"><tr><th>#</th><th>Where</th><th>Mile</th><th>Gallons</th><th>$/gal</th><th>Cost</th></tr></table>",
+                  "<script>",
+                  "pm.getData((err, plan) => {",
+                  "  const s = plan.summary;",
+                  "  document.getElementById(\"bar\").textContent =",
+                  "    plan.route.distance_miles + \" mi | \" + s.stop_count + \" stops | \" + s.total_gallons +",
+                  "    \" gal | $\" + s.total_cost + \" (cheapest possible $\" + s.cheapest_possible_cost + \")\";",
+                  "  const map = L.map(\"map\");",
+                  "  L.tileLayer(\"https://tile.openstreetmap.org/{z}/{x}/{y}.png\",",
+                  "    { attribution: \"&copy; OpenStreetMap contributors\" }).addTo(map);",
+                  "  const line = L.polyline(plan.route.geometry.coordinates.map(c => [c[1], c[0]]), { weight: 5 }).addTo(map);",
+                  "  map.fitBounds(line.getBounds());",
+                  "  const table = document.getElementById(\"stops\");",
+                  "  plan.fuel_stops.forEach((stop, i) => {",
+                  "    const where = stop.type === \"start\" ? \"Start (\" + stop.priced_from.name + \")\" : stop.name + \", \" + stop.city + \" \" + stop.state;",
+                  "    L.circleMarker([stop.location.lat, stop.location.lng], { radius: 7, color: \"#e67e22\" })",
+                  "      .addTo(map).bindPopup(document.createTextNode(where));",
+                  "    const row = table.insertRow();",
+                  "    [i + 1, where, stop.route_mile, stop.gallons, stop.price_per_gallon, stop.cost]",
+                  "      .forEach(v => { row.insertCell().textContent = v; });",
+                  "  });",
+                  "});",
+                  "</script>`;",
+                  "if (body.route) pm.visualizer.set(template, body);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"origin\": \"New York, NY\",\n  \"destination\": \"Los Angeles, CA\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/plans/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "plans",
+                ""
+              ]
+            }
+          }
+        },
+        {
+          "name": "Coordinates: Seattle to Miami",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"one routing call or cached\", () => pm.expect(body.meta.routing_calls).to.be.at.most(1));",
+                  "if (body.plan_id) pm.collectionVariables.set(\"planId\", body.plan_id);",
+                  "",
+                  "const template = `",
+                  "<link rel=\"stylesheet\" href=\"https://unpkg.com/leaflet@1.9.4/dist/leaflet.css\">",
+                  "<script src=\"https://unpkg.com/leaflet@1.9.4/dist/leaflet.js\"></script>",
+                  "<style>",
+                  "  body { margin: 0; font: 13px system-ui, sans-serif; }",
+                  "  #bar { padding: 8px 12px; background: #1b1e23; color: #e8eaed; }",
+                  "  #map { height: 520px; }",
+                  "  table { border-collapse: collapse; width: 100%; }",
+                  "  td, th { padding: 4px 8px; border-bottom: 1px solid #ddd; text-align: left; }",
+                  "</style>",
+                  "<div id=\"bar\"></div>",
+                  "<div id=\"map\"></div>",
+                  "<table id=\"stops\"><tr><th>#</th><th>Where</th><th>Mile</th><th>Gallons</th><th>$/gal</th><th>Cost</th></tr></table>",
+                  "<script>",
+                  "pm.getData((err, plan) => {",
+                  "  const s = plan.summary;",
+                  "  document.getElementById(\"bar\").textContent =",
+                  "    plan.route.distance_miles + \" mi | \" + s.stop_count + \" stops | \" + s.total_gallons +",
+                  "    \" gal | $\" + s.total_cost + \" (cheapest possible $\" + s.cheapest_possible_cost + \")\";",
+                  "  const map = L.map(\"map\");",
+                  "  L.tileLayer(\"https://tile.openstreetmap.org/{z}/{x}/{y}.png\",",
+                  "    { attribution: \"&copy; OpenStreetMap contributors\" }).addTo(map);",
+                  "  const line = L.polyline(plan.route.geometry.coordinates.map(c => [c[1], c[0]]), { weight: 5 }).addTo(map);",
+                  "  map.fitBounds(line.getBounds());",
+                  "  const table = document.getElementById(\"stops\");",
+                  "  plan.fuel_stops.forEach((stop, i) => {",
+                  "    const where = stop.type === \"start\" ? \"Start (\" + stop.priced_from.name + \")\" : stop.name + \", \" + stop.city + \" \" + stop.state;",
+                  "    L.circleMarker([stop.location.lat, stop.location.lng], { radius: 7, color: \"#e67e22\" })",
+                  "      .addTo(map).bindPopup(document.createTextNode(where));",
+                  "    const row = table.insertRow();",
+                  "    [i + 1, where, stop.route_mile, stop.gallons, stop.price_per_gallon, stop.cost]",
+                  "      .forEach(v => { row.insertCell().textContent = v; });",
+                  "  });",
+                  "});",
+                  "</script>`;",
+                  "if (body.route) pm.visualizer.set(template, body);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"origin\": \"47.6062,-122.3321\",\n  \"destination\": {\n    \"lat\": 25.7617,\n    \"lng\": -80.1918\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/plans/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "plans",
+                ""
+              ]
+            }
+          }
+        },
+        {
+          "name": "Fewest dollars (stop_penalty 0)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"one routing call or cached\", () => pm.expect(body.meta.routing_calls).to.be.at.most(1));",
+                  "if (body.plan_id) pm.collectionVariables.set(\"planId\", body.plan_id);",
+                  "",
+                  "const template = `",
+                  "<link rel=\"stylesheet\" href=\"https://unpkg.com/leaflet@1.9.4/dist/leaflet.css\">",
+                  "<script src=\"https://unpkg.com/leaflet@1.9.4/dist/leaflet.js\"></script>",
+                  "<style>",
+                  "  body { margin: 0; font: 13px system-ui, sans-serif; }",
+                  "  #bar { padding: 8px 12px; background: #1b1e23; color: #e8eaed; }",
+                  "  #map { height: 520px; }",
+                  "  table { border-collapse: collapse; width: 100%; }",
+                  "  td, th { padding: 4px 8px; border-bottom: 1px solid #ddd; text-align: left; }",
+                  "</style>",
+                  "<div id=\"bar\"></div>",
+                  "<div id=\"map\"></div>",
+                  "<table id=\"stops\"><tr><th>#</th><th>Where</th><th>Mile</th><th>Gallons</th><th>$/gal</th><th>Cost</th></tr></table>",
+                  "<script>",
+                  "pm.getData((err, plan) => {",
+                  "  const s = plan.summary;",
+                  "  document.getElementById(\"bar\").textContent =",
+                  "    plan.route.distance_miles + \" mi | \" + s.stop_count + \" stops | \" + s.total_gallons +",
+                  "    \" gal | $\" + s.total_cost + \" (cheapest possible $\" + s.cheapest_possible_cost + \")\";",
+                  "  const map = L.map(\"map\");",
+                  "  L.tileLayer(\"https://tile.openstreetmap.org/{z}/{x}/{y}.png\",",
+                  "    { attribution: \"&copy; OpenStreetMap contributors\" }).addTo(map);",
+                  "  const line = L.polyline(plan.route.geometry.coordinates.map(c => [c[1], c[0]]), { weight: 5 }).addTo(map);",
+                  "  map.fitBounds(line.getBounds());",
+                  "  const table = document.getElementById(\"stops\");",
+                  "  plan.fuel_stops.forEach((stop, i) => {",
+                  "    const where = stop.type === \"start\" ? \"Start (\" + stop.priced_from.name + \")\" : stop.name + \", \" + stop.city + \" \" + stop.state;",
+                  "    L.circleMarker([stop.location.lat, stop.location.lng], { radius: 7, color: \"#e67e22\" })",
+                  "      .addTo(map).bindPopup(document.createTextNode(where));",
+                  "    const row = table.insertRow();",
+                  "    [i + 1, where, stop.route_mile, stop.gallons, stop.price_per_gallon, stop.cost]",
+                  "      .forEach(v => { row.insertCell().textContent = v; });",
+                  "  });",
+                  "});",
+                  "</script>`;",
+                  "if (body.route) pm.visualizer.set(template, body);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"origin\": \"Atlanta, GA\",\n  \"destination\": \"Denver, CO\",\n  \"stop_penalty\": 0\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/plans/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "plans",
+                ""
+              ]
+            }
+          }
+        },
+        {
+          "name": "Fewer stops (stop_penalty 25)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"one routing call or cached\", () => pm.expect(body.meta.routing_calls).to.be.at.most(1));",
+                  "if (body.plan_id) pm.collectionVariables.set(\"planId\", body.plan_id);",
+                  "",
+                  "const template = `",
+                  "<link rel=\"stylesheet\" href=\"https://unpkg.com/leaflet@1.9.4/dist/leaflet.css\">",
+                  "<script src=\"https://unpkg.com/leaflet@1.9.4/dist/leaflet.js\"></script>",
+                  "<style>",
+                  "  body { margin: 0; font: 13px system-ui, sans-serif; }",
+                  "  #bar { padding: 8px 12px; background: #1b1e23; color: #e8eaed; }",
+                  "  #map { height: 520px; }",
+                  "  table { border-collapse: collapse; width: 100%; }",
+                  "  td, th { padding: 4px 8px; border-bottom: 1px solid #ddd; text-align: left; }",
+                  "</style>",
+                  "<div id=\"bar\"></div>",
+                  "<div id=\"map\"></div>",
+                  "<table id=\"stops\"><tr><th>#</th><th>Where</th><th>Mile</th><th>Gallons</th><th>$/gal</th><th>Cost</th></tr></table>",
+                  "<script>",
+                  "pm.getData((err, plan) => {",
+                  "  const s = plan.summary;",
+                  "  document.getElementById(\"bar\").textContent =",
+                  "    plan.route.distance_miles + \" mi | \" + s.stop_count + \" stops | \" + s.total_gallons +",
+                  "    \" gal | $\" + s.total_cost + \" (cheapest possible $\" + s.cheapest_possible_cost + \")\";",
+                  "  const map = L.map(\"map\");",
+                  "  L.tileLayer(\"https://tile.openstreetmap.org/{z}/{x}/{y}.png\",",
+                  "    { attribution: \"&copy; OpenStreetMap contributors\" }).addTo(map);",
+                  "  const line = L.polyline(plan.route.geometry.coordinates.map(c => [c[1], c[0]]), { weight: 5 }).addTo(map);",
+                  "  map.fitBounds(line.getBounds());",
+                  "  const table = document.getElementById(\"stops\");",
+                  "  plan.fuel_stops.forEach((stop, i) => {",
+                  "    const where = stop.type === \"start\" ? \"Start (\" + stop.priced_from.name + \")\" : stop.name + \", \" + stop.city + \" \" + stop.state;",
+                  "    L.circleMarker([stop.location.lat, stop.location.lng], { radius: 7, color: \"#e67e22\" })",
+                  "      .addTo(map).bindPopup(document.createTextNode(where));",
+                  "    const row = table.insertRow();",
+                  "    [i + 1, where, stop.route_mile, stop.gallons, stop.price_per_gallon, stop.cost]",
+                  "      .forEach(v => { row.insertCell().textContent = v; });",
+                  "  });",
+                  "});",
+                  "</script>`;",
+                  "if (body.route) pm.visualizer.set(template, body);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"origin\": \"Atlanta, GA\",\n  \"destination\": \"Denver, CO\",\n  \"stop_penalty\": 25\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/plans/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "plans",
+                ""
+              ]
+            }
+          }
+        },
+        {
+          "name": "Query string form",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"one routing call or cached\", () => pm.expect(body.meta.routing_calls).to.be.at.most(1));",
+                  "if (body.plan_id) pm.collectionVariables.set(\"planId\", body.plan_id);",
+                  "",
+                  "const template = `",
+                  "<link rel=\"stylesheet\" href=\"https://unpkg.com/leaflet@1.9.4/dist/leaflet.css\">",
+                  "<script src=\"https://unpkg.com/leaflet@1.9.4/dist/leaflet.js\"></script>",
+                  "<style>",
+                  "  body { margin: 0; font: 13px system-ui, sans-serif; }",
+                  "  #bar { padding: 8px 12px; background: #1b1e23; color: #e8eaed; }",
+                  "  #map { height: 520px; }",
+                  "  table { border-collapse: collapse; width: 100%; }",
+                  "  td, th { padding: 4px 8px; border-bottom: 1px solid #ddd; text-align: left; }",
+                  "</style>",
+                  "<div id=\"bar\"></div>",
+                  "<div id=\"map\"></div>",
+                  "<table id=\"stops\"><tr><th>#</th><th>Where</th><th>Mile</th><th>Gallons</th><th>$/gal</th><th>Cost</th></tr></table>",
+                  "<script>",
+                  "pm.getData((err, plan) => {",
+                  "  const s = plan.summary;",
+                  "  document.getElementById(\"bar\").textContent =",
+                  "    plan.route.distance_miles + \" mi | \" + s.stop_count + \" stops | \" + s.total_gallons +",
+                  "    \" gal | $\" + s.total_cost + \" (cheapest possible $\" + s.cheapest_possible_cost + \")\";",
+                  "  const map = L.map(\"map\");",
+                  "  L.tileLayer(\"https://tile.openstreetmap.org/{z}/{x}/{y}.png\",",
+                  "    { attribution: \"&copy; OpenStreetMap contributors\" }).addTo(map);",
+                  "  const line = L.polyline(plan.route.geometry.coordinates.map(c => [c[1], c[0]]), { weight: 5 }).addTo(map);",
+                  "  map.fitBounds(line.getBounds());",
+                  "  const table = document.getElementById(\"stops\");",
+                  "  plan.fuel_stops.forEach((stop, i) => {",
+                  "    const where = stop.type === \"start\" ? \"Start (\" + stop.priced_from.name + \")\" : stop.name + \", \" + stop.city + \" \" + stop.state;",
+                  "    L.circleMarker([stop.location.lat, stop.location.lng], { radius: 7, color: \"#e67e22\" })",
+                  "      .addTo(map).bindPopup(document.createTextNode(where));",
+                  "    const row = table.insertRow();",
+                  "    [i + 1, where, stop.route_mile, stop.gallons, stop.price_per_gallon, stop.cost]",
+                  "      .forEach(v => { row.insertCell().textContent = v; });",
+                  "  });",
+                  "});",
+                  "</script>`;",
+                  "if (body.route) pm.visualizer.set(template, body);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/plans/?origin=Dallas, TX&destination=Phoenix, AZ",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "plans",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "origin",
+                  "value": "Dallas, TX"
+                },
+                {
+                  "key": "destination",
+                  "value": "Phoenix, AZ"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Plan by id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"one routing call or cached\", () => pm.expect(body.meta.routing_calls).to.be.at.most(1));",
+                  "if (body.plan_id) pm.collectionVariables.set(\"planId\", body.plan_id);",
+                  "",
+                  "const template = `",
+                  "<link rel=\"stylesheet\" href=\"https://unpkg.com/leaflet@1.9.4/dist/leaflet.css\">",
+                  "<script src=\"https://unpkg.com/leaflet@1.9.4/dist/leaflet.js\"></script>",
+                  "<style>",
+                  "  body { margin: 0; font: 13px system-ui, sans-serif; }",
+                  "  #bar { padding: 8px 12px; background: #1b1e23; color: #e8eaed; }",
+                  "  #map { height: 520px; }",
+                  "  table { border-collapse: collapse; width: 100%; }",
+                  "  td, th { padding: 4px 8px; border-bottom: 1px solid #ddd; text-align: left; }",
+                  "</style>",
+                  "<div id=\"bar\"></div>",
+                  "<div id=\"map\"></div>",
+                  "<table id=\"stops\"><tr><th>#</th><th>Where</th><th>Mile</th><th>Gallons</th><th>$/gal</th><th>Cost</th></tr></table>",
+                  "<script>",
+                  "pm.getData((err, plan) => {",
+                  "  const s = plan.summary;",
+                  "  document.getElementById(\"bar\").textContent =",
+                  "    plan.route.distance_miles + \" mi | \" + s.stop_count + \" stops | \" + s.total_gallons +",
+                  "    \" gal | $\" + s.total_cost + \" (cheapest possible $\" + s.cheapest_possible_cost + \")\";",
+                  "  const map = L.map(\"map\");",
+                  "  L.tileLayer(\"https://tile.openstreetmap.org/{z}/{x}/{y}.png\",",
+                  "    { attribution: \"&copy; OpenStreetMap contributors\" }).addTo(map);",
+                  "  const line = L.polyline(plan.route.geometry.coordinates.map(c => [c[1], c[0]]), { weight: 5 }).addTo(map);",
+                  "  map.fitBounds(line.getBounds());",
+                  "  const table = document.getElementById(\"stops\");",
+                  "  plan.fuel_stops.forEach((stop, i) => {",
+                  "    const where = stop.type === \"start\" ? \"Start (\" + stop.priced_from.name + \")\" : stop.name + \", \" + stop.city + \" \" + stop.state;",
+                  "    L.circleMarker([stop.location.lat, stop.location.lng], { radius: 7, color: \"#e67e22\" })",
+                  "      .addTo(map).bindPopup(document.createTextNode(where));",
+                  "    const row = table.insertRow();",
+                  "    [i + 1, where, stop.route_mile, stop.gallons, stop.price_per_gallon, stop.cost]",
+                  "      .forEach(v => { row.insertCell().textContent = v; });",
+                  "  });",
+                  "});",
+                  "</script>`;",
+                  "if (body.route) pm.visualizer.set(template, body);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/plans/{{planId}}/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "plans",
+                "{{planId}}",
+                ""
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Errors",
+      "item": [
+        {
+          "name": "Missing destination",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"error code\", () => pm.expect(pm.response.json().error.code).to.eql(\"invalid_input\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"origin\": \"Chicago, IL\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/plans/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "plans",
+                ""
+              ]
+            }
+          }
+        },
+        {
+          "name": "Ambiguous city",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"error code\", () => pm.expect(pm.response.json().error.code).to.eql(\"ambiguous_location\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"origin\": \"Springfield\",\n  \"destination\": \"Chicago, IL\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/plans/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "plans",
+                ""
+              ]
+            }
+          }
+        },
+        {
+          "name": "Outside the USA",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"error code\", () => pm.expect(pm.response.json().error.code).to.eql(\"unknown_location\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"origin\": \"Toronto, ON\",\n  \"destination\": \"Chicago, IL\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/plans/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "plans",
+                ""
+              ]
+            }
+          }
+        },
+        {
+          "name": "Same place",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"error code\", () => pm.expect(pm.response.json().error.code).to.eql(\"same_location\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"origin\": \"Chicago, IL\",\n  \"destination\": \"chicago illinois\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/plans/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "plans",
+                ""
+              ]
+            }
+          }
+        },
+        {
+          "name": "No fuel data (Hawaii)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 422\", () => pm.response.to.have.status(422));",
+                  "pm.test(\"error code\", () => pm.expect(pm.response.json().error.code).to.eql(\"no_fuel_coverage\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"origin\": \"Honolulu, HI\",\n  \"destination\": \"Pearl City, HI\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/plans/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "plans",
+                ""
+              ]
+            }
+          }
+        },
+        {
+          "name": "Unknown plan id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"error code\", () => pm.expect(pm.response.json().error.code).to.eql(\"not_found\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/plans/nope/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "plans",
+                "nope",
+                ""
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
