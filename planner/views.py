@@ -41,7 +41,8 @@ class PlanDetailView(APIView):
         body = get_plan(plan_id)
         if body is None:
             raise NotFound("No plan with that id.")
-        return Response(with_map_url(request, body))
+        meta = {"routing_calls": 0, "cached": True}
+        return Response(with_map_url(request, {**body, "meta": meta}))
 
 
 def plan_map(request, plan_id):

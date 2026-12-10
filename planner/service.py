@@ -183,7 +183,7 @@ def _fuel_section(plan, stations, origin, stop_penalty):
     return {
         "fuel_stops": stops,
         "summary": {
-            "total_gallons": round(sum(s["gallons"] for s in stops), 2),
+            "total_gallons": round(plan.total_gallons, 2),
             "total_cost": str(sum((Decimal(s["cost"]) for s in stops), Decimal("0.00"))),
             "stop_count": sum(s["type"] == "station" for s in stops),
             "stop_penalty": stop_penalty,

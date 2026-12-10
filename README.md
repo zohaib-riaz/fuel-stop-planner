@@ -115,6 +115,10 @@ A 3,000-mile trip takes about 40–130 ms after the routing call.
 - Detour distance changes which station is picked, but is not added to the gallons or cost.
 - The CSV has no stations in Alaska, Hawaii or DC. DC trips use nearby VA and MD stations, and
   Hawaii trips return `no_fuel_coverage`.
+- California has only 8 stations in the data, all in the Imperial Valley near the Mexican
+  border. Routes through central or northern California (Los Angeles to San Francisco,
+  Portland to Phoenix on I-5) have more than 500 miles without a priced station and return
+  `no_fuel_coverage` naming the gap. The API does not make up prices to fill it.
 - OSRM's public server is a demo service with no SLA. Set `OSRM_URL` to use your own.
 
 ## Measured

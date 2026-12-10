@@ -40,7 +40,7 @@ class InfeasibleRoute(Exception):
         self.gap_start, self.gap_end = gap_start, gap_end
         super().__init__(
             message
-            or f"No fuel station between mile {gap_start:.0f} and mile {gap_end:.0f} "
+            or f"The price data has no station between mile {gap_start:.0f} and mile {gap_end:.0f} "
             f"of the route, which is beyond the vehicle's range."
         )
 

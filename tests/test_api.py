@@ -207,3 +207,17 @@ def test_coordinate_origin_is_echoed_normalized(client, stations, osrm):
     assert body["origin"] == "41.84,-87.68"
     html = client.get(body["route"]["map_url"]).content.decode()
     assert "junk" not in html and "41.84,-87.68 to Houston, TX" in html
+
+
+def test_plan_by_id_has_meta(client, stations, osrm):
+    plan_id = post(client, TRIP).json()["plan_id"]
+    meta = client.get(f"{URL}{plan_id}/").json()["meta"]
+    assert meta["routing_calls"] == 0 and meta["cached"] is True
+
+
+@pytest.mark.parametrize("stretch", [1.0, 1.0007, 1.0013, 1.0021, 1.0034, 1.0047, 1.0055])
+def test_total_gallons_is_distance_over_mpg(client, stations, osrm, stretch):
+    osrm.body["routes"][0]["distance"] *= stretch
+    body = post(client, TRIP).json()
+    miles = osrm.body["routes"][0]["distance"] / 1609.344
+    assert body["summary"]["total_gallons"] == round(miles / 10, 2)
