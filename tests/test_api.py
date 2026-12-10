@@ -36,13 +36,6 @@ def test_plan_chicago_houston(client, stations, osrm):
     assert osrm.calls == 1
 
 
-def test_start_fill_names_its_price_source(client, stations, osrm):
-    stops = post(client, TRIP).json()["fuel_stops"]
-    start = [s for s in stops if s["type"] == "start"]
-    if start:
-        assert start[0]["priced_from"]["name"] and start[0]["route_mile"] == 0
-
-
 def test_repeat_and_get_form_use_stored_plan(client, stations, osrm):
     first = post(client, TRIP).json()
     again = post(client, TRIP).json()
@@ -65,7 +58,7 @@ def test_price_reload_invalidates_stored_plans(client, stations, osrm, tmp_path)
     call_command("import_fuel_prices", str(path), verbosity=0)
     second = post(client, TRIP).json()
     assert second["plan_id"] != first["plan_id"]
-    assert second["meta"]["routing_calls"] == 1 and osrm.calls == 2
+    assert second["meta"]["routing_calls"] == 0 and osrm.calls == 1
     assert bought not in [s.get("opis_id") for s in second["fuel_stops"]]
 
 
@@ -120,13 +113,21 @@ def test_routing_down(client, stations, osrm):
 def test_no_stations_near_start(client, stations, osrm):
     osrm.body = {
         "code": "Ok",
-        "routes": [{"distance": 20000, "duration": 1500, "geometry": {
-            "type": "LineString", "coordinates": [[-157.858, 21.307], [-157.97, 21.39]]}}],
-    }  # fmt: skip
+        "routes": [
+            {
+                "distance": 20000,
+                "duration": 1500,
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[-157.858, 21.307], [-157.97, 21.39]],
+                },
+            }
+        ],
+    }
     r = post(client, {"origin": "Honolulu, HI", "destination": "21.39,-157.97"})
     assert r.status_code == 422
     assert r.json()["error"]["code"] == "no_fuel_coverage"
-    assert "75" in r.json()["error"]["message"]
+    assert "500 miles" in r.json()["error"]["message"]
 
 
 def test_gap_over_range(client, db, osrm, tmp_path):
@@ -146,3 +147,178 @@ def test_gzip(client, stations, osrm):
     r = client.post(URL, TRIP, content_type="application/json", HTTP_ACCEPT_ENCODING="gzip")
     assert r["Content-Encoding"] == "gzip"
     assert b"plan_id" in gzip.decompress(r.content)
+
+
+def test_unexpected_error_is_json(client, stations, monkeypatch):
+    from planner import views
+
+    def boom(**kwargs):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(views, "build_plan", boom)
+    r = post(client, TRIP)
+    assert r.status_code == 500
+    assert r.json()["error"]["code"] == "internal_error"
+    assert "locked" not in r.json()["error"]["message"]
+
+
+def test_remote_start_buys_fuel_at_origin(client, stations, osrm):
+    osrm.body = {
+        "code": "Ok",
+        "routes": [
+            {
+                "distance": 357 * 1609.344,
+                "duration": 20000,
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [
+                        [-116.87, 36.46],
+                        [-117.5, 37.8],
+                        [-118.6, 38.7],
+                        [-119.81, 39.53],
+                    ],
+                },
+            }
+        ],
+    }
+    body = post(client, {"origin": "36.46,-116.87", "destination": "Reno, NV"}).json()
+    start = body["fuel_stops"][0]
+    assert start["type"] == "start" and start["gallons"] > 0
+    assert start["priced_from"]["distance_miles"] <= 75
+    assert body["summary"]["total_gallons"] == pytest.approx(35.7, abs=0.02)
+
+
+def test_cheapest_never_above_total(client, stations, osrm):
+    s = post(client, {**TRIP, "stop_penalty": 0}).json()["summary"]
+    assert Decimal(s["cheapest_possible_cost"]) <= Decimal(s["total_cost"])
+
+
+def test_coordinate_origin_is_echoed_normalized(client, stations, osrm):
+    body = post(
+        client, {"origin": {"lat": 41.84, "lng": -87.68, "x": "junk"}, "destination": "Houston, TX"}
+    ).json()
+    assert body["origin"] == "41.84,-87.68"
+    html = client.get(body["route"]["map_url"]).content.decode()
+    assert "junk" not in html and "41.84,-87.68 to Houston, TX" in html
+
+
+def test_plan_by_id_has_meta(client, stations, osrm):
+    plan_id = post(client, TRIP).json()["plan_id"]
+    meta = client.get(f"{URL}{plan_id}/").json()["meta"]
+    assert meta["routing_calls"] == 0 and meta["cached"] is True
+
+
+@pytest.mark.parametrize("stretch", [1.0, 1.0007, 1.0013, 1.0021, 1.0034, 1.0047, 1.0055])
+def test_total_gallons_is_distance_over_mpg(client, stations, osrm, stretch):
+    osrm.body["routes"][0]["distance"] *= stretch
+    body = post(client, TRIP).json()
+    miles = osrm.body["routes"][0]["distance"] / 1609.344
+    assert body["summary"]["total_gallons"] == round(miles / 10, 2)
+
+
+LA_TO_PHOENIX = {
+    "code": "Ok",
+    "routes": [
+        {
+            "distance": 373 * 1609.344,
+            "duration": 20000,
+            "geometry": {
+                "type": "LineString",
+                "coordinates": [[-118.24, 34.05], [-116.5, 34.3], [-114.6, 34.8], [-112.07, 33.45]],
+            },
+        }
+    ],
+}
+
+
+def test_start_far_from_any_station_is_estimated_not_refused(client, stations, osrm):
+    osrm.body = LA_TO_PHOENIX
+    r = post(client, {"origin": "Los Angeles, CA", "destination": "Phoenix, AZ"})
+    assert r.status_code == 200, r.content
+    start = r.json()["fuel_stops"][0]
+    assert start["type"] == "start"
+    assert start["priced_from"]["estimated"] is True
+    assert start["priced_from"]["distance_miles"] > 75
+
+
+def test_start_near_station_is_not_estimated(client, stations, osrm):
+    start = post(client, TRIP).json()["fuel_stops"][0]
+    assert start["type"] == "start" and start["priced_from"]["estimated"] is False
+
+
+def test_no_fuel_anywhere_near_start_skips_routing(client, stations, osrm):
+    r = post(client, {"origin": "Honolulu, HI", "destination": "Pearl City, HI"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "no_fuel_coverage"
+    assert osrm.calls == 0
+
+
+def test_cached_plan_echoes_this_callers_input(client, stations, osrm):
+    post(client, {"origin": "chicago   il", "destination": "Houston, TX"})
+    body = post(client, TRIP).json()
+    assert body["meta"]["cached"] is True
+    assert body["origin"] == "Chicago, IL"
+
+
+def test_huge_body_is_413(client, db):
+    r = client.post(URL, '{"origin": "' + "x" * 3_000_000 + '"}', content_type="application/json")
+    assert r.status_code == 413
+    assert r.json()["error"]["code"] == "too_large"
+
+
+def test_deeply_nested_json_is_400(client, db):
+    r = client.post(
+        URL, '{"origin": ' + "[" * 100_000 + "]" * 100_000 + "}", content_type="application/json"
+    )
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "parse_error"
+
+
+def test_boolean_penalty_rejected(client, stations, osrm):
+    r = post(client, {**TRIP, "stop_penalty": True})
+    assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_input"
+
+
+def test_place_data_change_gives_new_plans(client, stations, osrm, monkeypatch):
+    from fueldata import places
+
+    first = post(client, TRIP).json()["plan_id"]
+    monkeypatch.setattr(places, "data_digest", lambda: "changed")
+    call_command("import_fuel_prices", verbosity=0)
+    assert post(client, TRIP).json()["plan_id"] != first
+
+
+def test_changing_only_the_penalty_reuses_the_route(client, stations, osrm):
+    first = post(client, TRIP).json()
+    second = post(client, {**TRIP, "stop_penalty": 25}).json()
+    assert second["plan_id"] != first["plan_id"]
+    assert second["meta"]["routing_calls"] == 0 and second["meta"]["cached"] is False
+    assert second["route"] == {**first["route"], "map_url": second["route"]["map_url"]}
+    assert osrm.calls == 1
+
+
+def test_routing_failure_is_not_cached(client, stations, osrm):
+    osrm.exc = requests.Timeout()
+    assert post(client, TRIP).status_code == 502
+    osrm.exc = None
+    assert post(client, TRIP).status_code == 200
+    assert osrm.calls == 2
+
+
+def test_plan_requests_are_rate_limited(client, stations, osrm, settings):
+    settings.PLAN_RATE_LIMIT = "2/min"
+    assert [post(client, TRIP).status_code for _ in range(3)] == [200, 200, 429]
+    r = post(client, TRIP)
+    assert r.json()["error"]["code"] == "throttled" and "Retry-After" in r
+    assert client.get("/health/").status_code == 200
+
+
+def test_floor_is_never_above_the_plan_it_is_shown_with():
+    from planner.optimizer import FuelPlan, Node, Purchase
+    from planner.service import floor_total
+
+    def fuel_plan(*costs):
+        node = Node(0, 3.0, 0)
+        return FuelPlan([Purchase(node, c / 3, c) for c in costs], 0, sum(costs))
+
+    assert floor_total(fuel_plan(56.46, 56.46), fuel_plan(112.93)) == Decimal("112.92")
+    assert floor_total(fuel_plan(120.0), fuel_plan(112.93)) == Decimal("112.93")

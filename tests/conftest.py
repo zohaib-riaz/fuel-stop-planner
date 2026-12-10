@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+from django.core.cache import cache
 from django.core.management import call_command
 
 from fueldata.places import get_places
@@ -21,9 +22,14 @@ def django_db_setup(django_db_setup, django_db_blocker):
         call_command("import_fuel_prices", verbosity=0)
 
 
+@pytest.fixture(autouse=True)
+def fresh_rate_limits():
+    cache.clear()
+
+
 @pytest.fixture
 def stations(db):
-    """Real stations, imported once per test session."""
+    return None
 
 
 class FakeOSRM:

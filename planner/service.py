@@ -6,14 +6,15 @@ import numpy as np
 from django.conf import settings
 
 from fueldata.models import current_version, load_station_arrays
-from fueldata.places import parse_location
+from fueldata.places import COORDS, parse_location
 from planner.corridor import stations_along
 from planner.errors import SameLocation
 from planner.geo import haversine, simplify
 from planner.models import TripPlan
 from planner.optimizer import InfeasibleRoute, Node, optimize
-from planner.routing import fetch_route
+from planner.routing import route_between
 
+PLAN_FORMAT = "4"
 START_WINDOW_MILES = 15
 START_MAX_DISTANCE_MILES = 75
 
@@ -22,13 +23,29 @@ def money(value):
     return Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def plan_key(origin, destination, stop_penalty):
+def display_name(raw, point):
+    if isinstance(raw, str) and not COORDS.match(raw.strip()):
+        return " ".join(raw.split())[:200]
+    return f"{point[0]:g},{point[1]:g}"
+
+
+def plan_total(plan):
+    return sum((money(p.cost) for p in plan.purchases), Decimal("0.00"))
+
+
+def floor_total(plan, cheapest):
+    # Both are rounded per stop, so the floor can land a cent above a plan that is just as cheap.
+    return min(plan_total(cheapest), plan_total(plan))
+
+
+def plan_key(origin, destination, stop_penalty, version):
     raw = "|".join(
         [
             f"{origin[0]:.4f},{origin[1]:.4f}",
             f"{destination[0]:.4f},{destination[1]:.4f}",
             f"{stop_penalty:g}",
-            current_version(),
+            version,
+            PLAN_FORMAT,
             f"{settings.CORRIDOR_MILES:g}",
             f"{settings.FUEL_TANK_MILES}",
             f"{settings.FUEL_MPG:g}",
@@ -47,13 +64,27 @@ def build_plan(origin, destination, stop_penalty):
     if np.allclose(start_at, end_at, atol=1e-3):
         raise SameLocation("Origin and destination are the same place.")
 
-    key = plan_key(start_at, end_at, stop_penalty)
+    names = {
+        "origin": display_name(origin, start_at),
+        "destination": display_name(destination, end_at),
+    }
+    version = current_version()
+    key = plan_key(start_at, end_at, stop_penalty, version)
     if (body := get_plan(key)) is not None:
-        return {**body, "meta": _meta(started, cached=True)}
+        return {**body, **names, "meta": _meta(started, cached=True)}
 
-    route = fetch_route(start_at, end_at)
+    stations = load_station_arrays(version)
+    _, nearest = _nearest_station(start_at, stations)
+    if nearest > settings.FUEL_TANK_MILES:
+        raise InfeasibleRoute(
+            0,
+            0,
+            f"No fuel prices within {settings.FUEL_TANK_MILES} miles of the start "
+            f"(nearest station is {nearest:.0f} miles away).",
+        )
+    routing_started = time.perf_counter()
+    route, called = route_between(start_at, end_at)
     routed = time.perf_counter()
-    stations = load_station_arrays()
     candidates = stations_along(route, stations, settings.CORRIDOR_MILES)
     start = _start_node(start_at, candidates, stations)
     mpg = settings.FUEL_MPG
@@ -72,8 +103,7 @@ def build_plan(origin, destination, stop_penalty):
 
     body = {
         "plan_id": key,
-        "origin": origin,
-        "destination": destination,
+        **names,
         "route": {
             "distance_miles": round(route.distance_miles, 1),
             "duration_hours": round(route.duration_hours, 2),
@@ -87,54 +117,52 @@ def build_plan(origin, destination, stop_penalty):
         },
         **_fuel_section(plan, stations, start_at, stop_penalty),
     }
-    body["summary"]["cheapest_possible_cost"] = str(money(cheapest.total_cost))
+    body["summary"]["cheapest_possible_cost"] = str(floor_total(plan, cheapest))
     TripPlan.objects.update_or_create(
         id=key,
         defaults={
-            "origin": str(origin)[:200],
-            "destination": str(destination)[:200],
+            "origin": body["origin"],
+            "destination": body["destination"],
             "stop_penalty": stop_penalty,
             "body": body,
         },
     )
-    meta = _meta(started, cached=False)
+    meta = _meta(started, cached=False, routing_calls=int(called))
     meta["timings_ms"] = {
-        "routing": round((routed - started) * 1000, 1),
+        "routing": round((routed - routing_started) * 1000, 1),
         "planning": round((time.perf_counter() - routed) * 1000, 1),
     }
     return {**body, "meta": meta}
 
 
-def _meta(started, cached):
+def _meta(started, cached, routing_calls=0):
     return {
-        "routing_calls": 0 if cached else 1,
+        "routing_calls": routing_calls,
         "cached": cached,
         "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
     }
 
 
+def _nearest_station(origin, stations):
+    if len(stations.prices) == 0:
+        raise InfeasibleRoute(0, 0, "No fuel stations are loaded.")
+    dists = haversine(origin[0], origin[1], stations.lat, stations.lng)
+    idx = int(np.argmin(dists))
+    return idx, float(dists[idx])
+
+
 def _start_node(origin, candidates, stations):
-    """The trip starts with an empty tank; fuel bought at the start is priced at a
-    nearby station: the cheapest one on the first stretch of the route, or failing
-    that the closest one."""
-    early = [c for c in candidates if c.mile <= START_WINDOW_MILES]
+    """Fuel for the first leg is bought at the start. Its price comes from the cheapest
+    station in the first few miles of the route, else from the closest station; past 75
+    miles that price is only an estimate and is flagged as one."""
+    early = [c.index for c in candidates if c.mile <= START_WINDOW_MILES]
     if early:
-        idx = min(early, key=lambda c: stations.prices[c.index]).index
-        distance = next(c.offset_miles for c in early if c.index == idx)
+        idx = min(early, key=lambda i: stations.prices[i])
+        distance = float(haversine(origin[0], origin[1], stations.lat[idx], stations.lng[idx]))
     else:
-        if len(stations.prices) == 0:
-            raise InfeasibleRoute(0, 0, "No fuel stations are loaded.")
-        dists = haversine(origin[0], origin[1], stations.lat, stations.lng)
-        idx = int(np.argmin(dists))
-        distance = float(dists[idx])
-        if distance > START_MAX_DISTANCE_MILES:
-            raise InfeasibleRoute(
-                0,
-                0,
-                f"No fuel prices within {START_MAX_DISTANCE_MILES} miles of the start "
-                f"(nearest station is {distance:.0f} miles away).",
-            )
-    return Node(0.0, float(stations.prices[idx]), 0.0, {"start": idx, "distance": distance})
+        idx, distance = _nearest_station(origin, stations)
+    ref = {"start": idx, "distance": distance, "estimated": distance > START_MAX_DISTANCE_MILES}
+    return Node(0.0, float(stations.prices[idx]), 0.0, ref)
 
 
 def _fuel_section(plan, stations, origin, stop_penalty):
@@ -154,6 +182,7 @@ def _fuel_section(plan, stations, origin, stop_penalty):
                     "priced_from": {
                         **_station(stations, idx),
                         "distance_miles": round(p.node.ref["distance"], 1),
+                        "estimated": p.node.ref["estimated"],
                     },
                 }
             )
@@ -173,7 +202,7 @@ def _fuel_section(plan, stations, origin, stop_penalty):
     return {
         "fuel_stops": stops,
         "summary": {
-            "total_gallons": round(sum(s["gallons"] for s in stops), 2),
+            "total_gallons": round(plan.total_gallons, 2),
             "total_cost": str(sum((Decimal(s["cost"]) for s in stops), Decimal("0.00"))),
             "stop_count": sum(s["type"] == "station" for s in stops),
             "stop_penalty": stop_penalty,

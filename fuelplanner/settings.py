@@ -25,6 +25,7 @@ MIDDLEWARE = [
     "django.middleware.gzip.GZipMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.middleware.common.CommonMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
 ROOT_URLCONF = "fuelplanner.urls"
@@ -52,6 +53,9 @@ TIME_ZONE = "UTC"
 USE_I18N = False
 USE_TZ = True
 STATIC_URL = "static/"
+
+# OpenStreetMap tiles are refused without a Referer.
+SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 REST_FRAMEWORK = {
@@ -65,7 +69,9 @@ REST_FRAMEWORK = {
 
 FUEL_TANK_MILES = int(os.environ.get("FUEL_TANK_MILES", 500))
 FUEL_MPG = float(os.environ.get("FUEL_MPG", 10))
-STOP_PENALTY_USD = float(os.environ.get("STOP_PENALTY_USD", 10))
+STOP_PENALTY_USD = float(os.environ.get("STOP_PENALTY_USD", 0))
 CORRIDOR_MILES = float(os.environ.get("CORRIDOR_MILES", 10))
+# Per client IP, per worker process. Empty turns it off.
+PLAN_RATE_LIMIT = os.environ.get("PLAN_RATE_LIMIT", "60/min") or None
 OSRM_URL = os.environ.get("OSRM_URL", "https://router.project-osrm.org")
 OSRM_TIMEOUT = float(os.environ.get("OSRM_TIMEOUT", 10))

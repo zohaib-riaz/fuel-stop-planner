@@ -1,3 +1,7 @@
+import logging
+import math
+
+from django.core.exceptions import RequestDataTooBig
 from rest_framework import exceptions, status
 from rest_framework.response import Response
 
@@ -25,6 +29,12 @@ def error_body(code, message):
 
 def describe(exc):
     """(status, body) for a known exception, or None."""
+    if isinstance(exc, RequestDataTooBig):
+        return status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, error_body(
+            "too_large", "Request body too large."
+        )
+    if isinstance(exc, RecursionError):
+        return status.HTTP_400_BAD_REQUEST, error_body("parse_error", "JSON is nested too deeply.")
     for cls, http_status, code in ERRORS:
         if isinstance(exc, cls):
             return http_status, error_body(code or exc.code, str(exc))
@@ -41,6 +51,15 @@ def describe(exc):
     return None
 
 
+log = logging.getLogger(__name__)
+
+
 def handler(exc, context):
     found = describe(exc)
-    return Response(found[1], status=found[0]) if found else None
+    if found is None:
+        log.exception("Unhandled error", exc_info=exc)
+        found = 500, error_body("internal_error", "Something went wrong on our side.")
+    response = Response(found[1], status=found[0])
+    if isinstance(exc, exceptions.Throttled) and exc.wait:
+        response["Retry-After"] = str(math.ceil(exc.wait))
+    return response

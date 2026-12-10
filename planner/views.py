@@ -1,7 +1,9 @@
+from django.conf import settings
 from django.http import JsonResponse
 from django.shortcuts import render
 from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from fueldata.models import Station
@@ -22,7 +24,16 @@ def with_map_url(request, body):
     return {**body, "route": route}
 
 
+class PlanRateThrottle(AnonRateThrottle):
+    scope = "plans"
+
+    def get_rate(self):
+        return settings.PLAN_RATE_LIMIT
+
+
 class PlanView(APIView):
+    throttle_classes = [PlanRateThrottle]
+
     def get(self, request):
         return self._plan(request, request.query_params.dict())
 
@@ -41,7 +52,8 @@ class PlanDetailView(APIView):
         body = get_plan(plan_id)
         if body is None:
             raise NotFound("No plan with that id.")
-        return Response(with_map_url(request, body))
+        meta = {"routing_calls": 0, "cached": True}
+        return Response(with_map_url(request, {**body, "meta": meta}))
 
 
 def plan_map(request, plan_id):

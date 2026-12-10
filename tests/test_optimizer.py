@@ -88,12 +88,14 @@ def test_total_gallons_equals_distance():
     assert plan.total_cost == pytest.approx(sum(p.cost for p in plan.purchases))
 
 
-def test_zero_penalty_matches_exact_optimum():
+def test_zero_penalty_close_to_exact_optimum():
     rng = random.Random(11)
     for _ in range(200):
         nodes, total = random_case(rng, 0)
         plan = optimize(nodes, total, TANK, MPG)
-        assert plan.total_cost == pytest.approx(exact_cost(nodes, total), abs=0.01)
+        best = exact_cost(nodes, total)
+        # the 0.1-mile arrival reserve costs at most 0.01 gal at the price spread per stop
+        assert best - 1e-6 <= plan.total_cost <= best + 0.01 * 2.0 * len(plan.purchases) + 1e-6
 
 
 def test_more_penalty_never_more_stops():
@@ -150,4 +152,44 @@ def test_fast_enough():
     pairs[0] = (0, 3.0)
     start = time.perf_counter()
     optimize(nodes_from(pairs, 10), 3000, TANK, MPG)
-    assert time.perf_counter() - start < 0.03
+    assert time.perf_counter() - start < 0.2
+
+
+def test_fractional_miles_never_overfill_or_run_dry():
+    rng = random.Random(23)
+    tank = 50
+    for _ in range(1500):
+        miles, pairs = 0.0, [(0.0, rng.uniform(2.5, 4.5))]
+        for _ in range(rng.randint(2, 12)):
+            miles += rng.uniform(0, 49.4)
+            pairs.append((miles, rng.uniform(2.5, 4.5)))
+        total = miles + rng.uniform(0.1, 49.4)
+        nodes = nodes_from(pairs, rng.choice([0, 1, 3]))
+        try:
+            plan = optimize(nodes, total, tank, MPG)
+        except InfeasibleRoute:
+            continue
+        bought = {id(p.node): p.gallons for p in plan.purchases}
+        fuel, pos = 0.0, 0.0
+        for n in nodes:
+            fuel -= (n.mile - pos) / MPG
+            assert fuel >= -1e-9
+            fuel += bought.get(id(n), 0.0)
+            assert fuel <= tank / MPG + 1e-9
+            pos = n.mile
+        assert fuel - (total - pos) / MPG == pytest.approx(0, abs=1e-9)
+        assert all(p.gallons > 0 for p in plan.purchases)
+
+
+@pytest.mark.parametrize("leg", [499.4, 499.5, 499.8, 499.85])
+def test_almost_full_tank_leg_is_feasible(leg):
+    nodes = nodes_from([(0, 3.0), (leg, 2.0)])
+    plan = optimize(nodes, leg + 300, TANK, MPG)
+    low, high, end = simulate(plan, nodes, leg + 300)
+    assert low >= -1e-9 and high <= TANK / MPG + 1e-9 and end == pytest.approx(0, abs=1e-9)
+
+
+def test_gap_message_gives_exact_miles():
+    with pytest.raises(InfeasibleRoute) as e:
+        optimize(nodes_from([(0, 3.0), (120.4, 3.0)]), 640.7, TANK, MPG)
+    assert "mile 120.4 and mile 640.7" in str(e.value)

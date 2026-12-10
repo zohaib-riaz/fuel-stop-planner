@@ -40,18 +40,18 @@
     const plan = JSON.parse(document.getElementById("plan-data").textContent);
     const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
     const label = (s) => s.type === "start"
-      ? `Start (priced at ${s.priced_from.name})`
+      ? `Start (${s.priced_from.estimated ? "estimated from" : "priced at"} ${s.priced_from.name})`
       : `${s.name}, ${s.city} ${s.state}`;
 
-    document.getElementById("title").textContent = `${plan.origin} → ${plan.destination}`;
+    document.getElementById("title").textContent = `${plan.origin} to ${plan.destination}`;
     document.getElementById("subtitle").textContent =
-      `${plan.route.distance_miles} mi · ${plan.route.duration_hours} h driving · ${plan.summary.mpg} mpg`;
+      `${plan.route.distance_miles} mi, ${plan.route.duration_hours} h driving, ${plan.summary.mpg} mpg`;
     const totals = document.getElementById("totals");
     [["Fuel cost", `$${plan.summary.total_cost}`], ["Gallons", plan.summary.total_gallons],
      ["Stops", plan.summary.stop_count], ["Cheapest possible", `$${plan.summary.cheapest_possible_cost}`]]
       .forEach(([name, value]) => { const d = el("div", name); d.prepend(el("b", value)); totals.append(d); });
 
-    const map = L.map("map");
+    const map = L.map("map", { zoomSnap: 0.25 });
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 18, attribution: "&copy; OpenStreetMap contributors",
     }).addTo(map);
@@ -64,9 +64,9 @@
       const at = [s.location.lat, s.location.lng];
       const detail = `${s.gallons} gal @ $${s.price_per_gallon}`;
       const marker = L.circleMarker(at, { radius: 8, color: "#f5b041", fillOpacity: 0.9 })
-        .addTo(map).bindPopup(el("div", `${label(s)} — ${detail}`));
+        .addTo(map).bindPopup(el("div", `${label(s)}: ${detail}`));
       const item = el("li", `${i + 1}. ${label(s)}`);
-      const sub = el("div", `mile ${s.route_mile} · ${detail}`);
+      const sub = el("div", `mile ${s.route_mile}, ${detail}`);
       sub.className = "muted";
       item.append(el("span", `$${s.cost}`), sub);
       item.onclick = () => { map.setView(at, 11); marker.openPopup(); };
