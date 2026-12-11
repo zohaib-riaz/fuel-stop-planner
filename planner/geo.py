@@ -1,3 +1,5 @@
+"""Small distance and geometry helpers used by the corridor search."""
+
 import math
 
 import numpy as np
@@ -7,6 +9,7 @@ MILES_PER_DEG_LAT = 69.09
 
 
 def haversine(lat1, lng1, lat2, lng2):
+    """Distance in miles between two points on the Earth."""
     lat1, lng1, lat2, lng2 = map(np.radians, (lat1, lng1, lat2, lng2))
     a = (
         np.sin((lat2 - lat1) / 2) ** 2
@@ -16,11 +19,13 @@ def haversine(lat1, lng1, lat2, lng2):
 
 
 def to_xyz(lat, lng):
+    """Points on a unit sphere, so a k-d tree can search them."""
     lat, lng = np.radians(lat), np.radians(lng)
     return np.column_stack([np.cos(lat) * np.cos(lng), np.cos(lat) * np.sin(lng), np.sin(lat)])
 
 
 def chord(miles):
+    """Straight-line distance on the unit sphere for a given number of miles."""
     return 2 * math.sin(miles / EARTH_RADIUS_MILES / 2)
 
 

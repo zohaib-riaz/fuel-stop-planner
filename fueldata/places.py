@@ -1,3 +1,5 @@
+"""Offline place lookup: turns 'City, ST' or 'lat,lng' into coordinates inside the USA."""
+
 import csv
 import hashlib
 import json
@@ -45,10 +47,14 @@ PLACE, CDP, TOWNSHIP, ALIAS, PREFIX = 0, 1, 2, 3, 4
 
 
 class LocationError(ValueError):
+    """The place can't be found or is outside the USA."""
+
     code = "unknown_location"
 
 
 class AmbiguousPlace(LocationError):
+    """A bare city name that exists in several states."""
+
     code = "ambiguous_location"
 
     def __init__(self, name, states):
@@ -60,6 +66,8 @@ class AmbiguousPlace(LocationError):
 
 
 def normalize_name(text):
+    """Key for comparing place names: ignores case, accents, spaces and punctuation, and
+    treats short forms like 'St' and 'Saint' the same."""
     text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
     words = re.sub(r"[^A-Z0-9 ]+", " ", text.upper().replace("'", "")).split()
     if len(words) > 1 and words[0] in COMPASS:
@@ -87,6 +95,7 @@ def name_keys(name, keep_suffix=False):
 
 
 def state_code(text):
+    """Two-letter code from a code or a full state name, or None."""
     key = re.sub(r"[^A-Z ]", "", text.upper()).strip()
     if key.replace(" ", "") in STATES:
         return key.replace(" ", "")
@@ -125,6 +134,8 @@ class Border:
 
 
 class PlaceIndex:
+    """Census places and aliases, searchable by name and state."""
+
     def __init__(self, path, aliases_path=None):
         self._entries = defaultdict(list)
         with open(path, newline="", encoding="utf-8") as fh:
@@ -145,6 +156,7 @@ class PlaceIndex:
         self._border = Border(Path(path).with_name("us_boundary.json"))
 
     def find(self, city, state):
+        """Coordinates for a city in a state, or None."""
         hit = self._match(city, state)
         return None if hit is SEVERAL else hit
 
@@ -155,6 +167,7 @@ class PlaceIndex:
         return self._resolve(self._entries.get((code, normalize_name(city)), []))
 
     def lookup(self, text):
+        """Coordinates for free text like 'Chicago, IL' or 'Chicago, Illinois'."""
         text = COUNTRY_SUFFIX.sub("", text.strip()) or text.strip()
         if "," in text:
             city, _, state = text.rpartition(",")
@@ -181,6 +194,7 @@ class PlaceIndex:
         return self._found(next(iter(matches.values()), None), text)
 
     def in_usa(self, lat, lng):
+        """True if the point is on US land."""
         return self._border.contains(lat, lng)
 
     @staticmethod
@@ -225,10 +239,12 @@ def data_digest():
 
 @cache
 def get_places():
+    """The place index, loaded once per process."""
     return PlaceIndex(*(settings.DATA_DIR / name for name in PLACE_FILES))
 
 
 def parse_location(value):
+    """Coordinates from a request value: 'City, ST', 'lat,lng' or {lat, lng}."""
     if isinstance(value, dict):
         lat, lng = value.get("lat"), value.get("lng")
         if not all(isinstance(v, int | float) and not isinstance(v, bool) for v in (lat, lng)):

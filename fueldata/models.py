@@ -1,3 +1,5 @@
+"""Fuel stations from the CSV, and a fast in-memory copy of them for planning."""
+
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -6,6 +8,8 @@ from django.db import models
 
 
 class Station(models.Model):
+    """One truck stop from the CSV, with its lowest price and location."""
+
     opis_id = models.IntegerField(unique=True)
     name = models.CharField(max_length=200)
     address = models.CharField(max_length=300)
@@ -20,6 +24,8 @@ class Station(models.Model):
 
 
 class PriceSnapshot(models.Model):
+    """One CSV import: when, how many stations, and a hash of the files."""
+
     version = models.CharField(max_length=40)
     loaded_at = models.DateTimeField(auto_now_add=True)
     station_count = models.IntegerField()
@@ -27,12 +33,15 @@ class PriceSnapshot(models.Model):
 
 
 def current_version():
+    """Hash of the latest import; it changes when prices change."""
     snap = PriceSnapshot.objects.order_by("-loaded_at", "-id").first()
     return snap.version if snap else "empty"
 
 
 @dataclass(frozen=True)
 class StationArrays:
+    """All located stations as numpy arrays for fast searching."""
+
     ids: np.ndarray
     names: list
     cities: list
@@ -43,6 +52,7 @@ class StationArrays:
 
 
 def load_station_arrays(version=None):
+    """Station arrays for the current import, loaded once."""
     return _arrays_for(version or current_version())
 
 

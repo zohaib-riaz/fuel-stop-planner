@@ -1,3 +1,5 @@
+"""Gets the driving route from OSRM. This is the only call the app makes to the outside."""
+
 import hashlib
 import zlib
 from dataclasses import dataclass
@@ -10,21 +12,24 @@ METERS_PER_MILE = 1609.344
 
 
 class NoRouteError(Exception):
-    pass
+    """OSRM found no drivable route."""
 
 
 class RoutingUnavailable(Exception):
-    pass
+    """OSRM timed out, failed or sent something we can't read."""
 
 
 @dataclass(frozen=True)
 class Route:
+    """Distance, duration and the route's points as (lat, lng)."""
+
     points: np.ndarray  # (N, 2) lat, lng
     distance_miles: float
     duration_hours: float
 
 
 def fetch_route(origin, destination):
+    """Ask OSRM for the route between two points."""
     coords = f"{origin[1]},{origin[0]};{destination[1]},{destination[0]}"
     url = f"{settings.OSRM_URL.rstrip('/')}/route/v1/driving/{coords}"
     try:

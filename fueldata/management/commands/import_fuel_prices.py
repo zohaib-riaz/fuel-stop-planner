@@ -1,3 +1,5 @@
+"""Loads the fuel price CSV into the database."""
+
 import csv
 import hashlib
 from decimal import Decimal, InvalidOperation
@@ -13,6 +15,8 @@ from fueldata.places import STATES, get_places
 
 
 class Command(BaseCommand):
+    """US stations only, lowest price per OPIS ID, located offline. Run once after setup."""
+
     help = "Load the fuel price CSV, drop non-US rows, dedupe by OPIS ID and geocode cities."
 
     def add_arguments(self, parser):
