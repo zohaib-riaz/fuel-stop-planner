@@ -47,7 +47,8 @@ Import `postman/fuel-stop-planner.postman_collection.json` and run the requests.
 `"chicago, illinois"` is the same trip. `stop_penalty` is optional (dollars, 0 to 100,
 default 0, which gives the cheapest fuel plan), see below.
 
-Response, trimmed (stops also carry `opis_id` and `location`):
+Response, trimmed (stations also carry `opis_id` and `location`; for the start they are inside
+`priced_from`):
 
 ```json
 {
@@ -81,27 +82,30 @@ Response, trimmed (stops also carry `opis_id` and `location`):
 ```
 
 Other endpoints: `GET /api/v1/plans/<plan_id>/`, `GET /plans/<plan_id>/map/` and `GET /health/`.
+The plan endpoints are versioned under `/api/v1/`; the map page and health check are not part
+of the versioned API.
 
 `route.map_url` opens a Leaflet map of the stored plan: the route, each fuel stop and the cost
 summary. Clicking a stop in the list zooms to it.
 
 ![Chicago, IL to Houston, TX: route, four fuel stops and the cost summary](docs/map-chicago-houston.png)
 
-Errors use one shape, `{"error": {"code": "...", "message": "..."}}`:
+API errors use one shape, `{"error": {"code": "...", "message": "..."}}`:
 
 | Status | Code | When |
-|---|---|---|
+|---|---|---|---|
 | 400 | `invalid_input` | missing field, bad `stop_penalty` |
 | 400 | `parse_error` | body is not valid JSON |
 | 400 | `unknown_location` | place not found, several places share the name, or outside the USA |
 | 400 | `ambiguous_location` | a bare city name that exists in several states |
 | 400 | `same_location` | origin and destination are the same |
-| 404 | `not_found` | unknown plan id |
+| 404 | `not_found` | unknown plan id or unknown URL (with `DEBUG` off) |
+| 405 | `method_not_allowed` | e.g. `DELETE` on `/api/v1/plans/` |
 | 413 | `too_large` | body over 2.5 MB |
 | 415 | `unsupported_media_type` | body is not JSON |
 | 422 | `no_route` | OSRM has no drivable route |
 | 422 | `no_fuel_coverage` | a stretch longer than the tank range has no station, or no station is within 500 miles of the start (Hawaii, Alaska) |
-| 429 | `throttled` | more than `PLAN_RATE_LIMIT` plan requests from one IP (default 60 a minute), with `Retry-After` |
+| 429 | `throttled` | more than `PLAN_RATE_LIMIT` plan requests from one IP (default 60 a minute) in one worker process, with `Retry-After` |
 | 500 | `internal_error` | anything unexpected (logged) |
 | 502 | `routing_unavailable` | OSRM timed out or failed |
 | 503 | `no_station_data` | the server has no fuel prices loaded |
@@ -121,7 +125,7 @@ The CSV has no coordinates, so city names are matched offline against the US Cen
 (places, towns and townships), plus a small alias file for unincorporated truck-stop towns the
 Census does not list. When a state has several places with the same name far apart (Liberty,
 PA has two boroughs 170 miles apart), the name is not guessed: the alias file settles it, with
-each such alias checked against the station's highway exit in the CSV (the Liberty station is
+each such alias checked by hand against the station's highway exit in the CSV (the Liberty station is
 on US-15, so it is the Tioga County one). Without an alias the station is left out. A bare city
 name prefers a city over a census-designated place of the same name elsewhere, so
 "New York" is New York, NY. 6,625 of the 6,626 US stations are placed. User input goes through
@@ -145,16 +149,18 @@ Dynamic programming over (station, fuel in tank) in tenth-of-a-mile steps. It fi
 way to finish with the tank never empty or over capacity, counting each stop's fixed cost:
 `stop_penalty` plus the fuel to drive to the station and back. Each arrival keeps 0.1 mile in
 reserve so rounding can't leave the tank empty or overfill it; in practice a leg of up to 499.9
-miles is planned. A stop that would only top up that reserve is dropped when skipping it is
-cheaper. Checked against an exact solver on
-3,000 hard random cases, all but one were within 5 cents of the optimum (the worst was $1.63).
+miles is planned. A stop that only tops up that reserve (0.2 mile of fuel or less) is dropped
+when skipping it is cheaper. With no stop penalty the plan is within about a cent per stop of
+the exact optimum; `tests/test_optimizer.py` checks this against a reference solver on random
+routes.
 
 By default (`stop_penalty` 0) the plan is the cheapest way to fuel the trip, counting the fuel
 burned driving off the road to each station. `cheapest_possible_cost` is the floor: the same
 search with no detour cost either, so it is the least the fuel itself could cost on this route,
 and the plan sits a little above it (Chicago to Houston: $318.58 against $317.75).
 
-Cheapest can mean a stop every 200 to 300 miles to top up. A driver who would rather stop less
+Cheapest can mean frequent small top-ups wherever fuel is cheaper (Boston to San Diego is 13
+stops at penalty 0, some under 30 miles apart). A driver who would rather stop less
 can set `stop_penalty`, a dollar cost per stop: Atlanta to Denver is 5 stops for $401.11 at 0
 and 2 stops for $421.53 at 25. Planning takes
 about 60 ms for 1,000 miles and 165 ms for 3,000 miles after the routing call.
@@ -172,7 +178,8 @@ about 60 ms for 1,000 miles and 165 ms for 3,000 miles after the routing call.
 - Per-stop gallons and costs are rounded for display; `total_cost` is the sum of the rounded
   stop costs and `total_gallons` is the trip distance divided by mpg.
 - The CSV has no stations in Alaska, Hawaii or DC. DC trips use nearby VA and MD stations.
-- California has only 8 stations in the data, all in the Imperial Valley. Trips from Los Angeles
+- California has only 8 stations in the data, all in the southeast (Imperial and Coachella
+  valleys and Jacumba). Trips from Los Angeles
   or San Francisco work with an estimated start price, but routes that cross more than 500
   miles of California with no priced station (Portland to Phoenix on I-5, Sacramento to Las
   Vegas) return `no_fuel_coverage` with the gap's mile markers.
@@ -198,11 +205,13 @@ which changes the miles and cost, and gives a new plan. The same trip with a dif
 ## Configuration
 
 Settings come from environment variables; `.env.example` lists the common ones. The app does not
-read a `.env` file itself, but `docker compose` does: copy it to `.env` to set them there.
+read a `.env` file itself. `docker compose` passes `.env` into the container if it exists (copy
+`.env.example` to `.env`), except `DEBUG`, which compose always keeps off.
 Variables: `DEBUG`, `SECRET_KEY`,
-`ALLOWED_HOSTS`, `DATABASE_PATH`, `OSRM_URL`, `OSRM_TIMEOUT`, `STOP_PENALTY_USD`, `CORRIDOR_MILES`,
-`FUEL_TANK_MILES`, `FUEL_MPG`, `PLAN_RATE_LIMIT` (e.g. `60/min`, empty to turn off; counted per
-worker process), and `WARM_START` (load the place index before gunicorn forks).
+`ALLOWED_HOSTS`, `DATABASE_PATH`, `OSRM_URL`, `OSRM_TIMEOUT`, `STOP_PENALTY_USD` (0 to 100),
+`CORRIDOR_MILES`, `FUEL_TANK_MILES`, `FUEL_MPG`, `PLAN_RATE_LIMIT` (e.g. `60/min`, empty to turn
+off; counted per worker process), `WARM_START` (load the place index before gunicorn forks), and
+for Docker `PORT` (host port, default 8000) and `WEB_CONCURRENCY` (gunicorn workers, default 3).
 
 ## Tests
 
@@ -211,39 +220,41 @@ pytest
 ruff check . && ruff format --check .
 ```
 
-159 tests, no network: OSRM responses are replayed from a recorded fixture.
+165 tests, no network: OSRM responses are replayed from a recorded fixture.
 `tests/test_requirements.py` has one test per line of the brief (USA-only input, tank range,
 CSV prices, 10 mpg cost, one routing call, the map page).
 
 ### Test cases to try by hand
 
-With the server running, send these from Postman (all are in the collection) or curl:
+With the server running, send these from Postman or curl. Most are in the collection, under the
+name in the last column; cases 3, 5 and 13 use other trips there, and 21 and 23 are done by hand.
 
-| # | Request | Expected |
-|---|---|---|
-| 1 | `Chicago, IL` to `Houston, TX` | 200, 1,083 mi, 4 stops (Gilman IL, Marion IL, Texarkana TX, Marshall TX), $318.58, `routing_calls: 1` |
-| 2 | The same request again | 200, same `plan_id`, `routing_calls: 0`, a few ms |
-| 3 | `GET /api/v1/plans/?origin=Chicago, IL&destination=Houston, TX` | 200, same plan as 1 |
-| 4 | `chicago, illinois` to `Houston, Texas`, or `Chicago, IL, USA` | 200, same plan as 1 |
-| 5 | `{"lat": 41.8781, "lng": -87.6298}` to `"29.7604,-95.3698"` | 200, coordinates work like city names |
-| 6 | `Miami, FL` to `Orlando, FL` (232 mi) | 200, 0 stops, fuel bought at the start only |
-| 7 | `New York, NY` to `Los Angeles, CA` | 200, 9 stops, $857.17, every leg under 500 mi |
-| 8 | `Los Angeles, CA` to `New York, NY` | 200, `priced_from.estimated: true` (few CA stations) |
-| 9 | `Atlanta, GA` to `Denver, CO`, then again with `stop_penalty` 25 | 5 stops $401.11, then 2 stops $421.53; the second makes no routing call |
-| 10 | `Washington, DC` to `Richmond, VA` | 200, start priced from a Maryland station |
-| 11 | `Portland, OR` to `Phoenix, AZ` | 422 `no_fuel_coverage`, names the miles with no station |
-| 12 | `Honolulu, HI` to `Pearl City, HI` | 422 `no_fuel_coverage`, no routing call |
-| 13 | `Springfield` to `Houston, TX` | 400 `ambiguous_location`, lists the states |
-| 14 | `Toronto, ON`, or `43.65,-79.38` | 400 `unknown_location` (outside the USA) |
-| 15 | `Chicago, IL` to `Chicago, IL` | 400 `same_location` |
-| 16 | No `destination` | 400 `invalid_input` |
-| 17 | `stop_penalty` 101 or `true` | 400 `invalid_input` |
-| 18 | Body `{bad` | 400 `parse_error` |
-| 19 | Form-encoded body | 415 `unsupported_media_type` |
-| 20 | `GET /api/v1/plans/doesnotexist/` | 404 `not_found` |
-| 21 | Open `route.map_url` from case 1 | Map with the route and orange markers at the start and all four stops |
-| 22 | `GET /health/` | `{"status": "ok", "stations": 6625}` |
-| 23 | More than 60 plan requests in a minute from one IP | 429 `throttled` with `Retry-After` |
+| # | Request | Expected | Postman |
+|---|---|---|---|
+| 1 | `Chicago, IL` to `Houston, TX` | 200, 1,083 mi, 4 stops (Gilman IL, Marion IL, Texarkana TX, Marshall TX), $318.58, `routing_calls: 1` | Chicago to Houston |
+| 2 | The same request again | 200, same `plan_id`, `routing_calls: 0`, a few ms | Chicago to Houston (again, stored) |
+| 3 | `GET /api/v1/plans/?origin=Chicago, IL&destination=Houston, TX` | 200, same plan as 1 | Query string form (Dallas to Phoenix) |
+| 4 | `chicago, illinois` to `Houston, Texas`, or `Chicago, IL, USA` | 200, same plan as 1 | State names and a trailing USA |
+| 5 | `{"lat": 41.8781, "lng": -87.6298}` to `"29.7604,-95.3698"` | 200, coordinates work like city names | Coordinates: Seattle to Miami |
+| 6 | `Miami, FL` to `Orlando, FL` (232 mi) | 200, 0 stops, fuel bought at the start only | Short trip, no stops: Miami to Orlando |
+| 7 | `New York, NY` to `Los Angeles, CA` | 200, 9 stops, $857.17, every leg under 500 mi | New York to Los Angeles |
+| 8 | `Los Angeles, CA` to `New York, NY` | 200, `priced_from.estimated: true` (few CA stations) | Los Angeles to New York (estimated start price) |
+| 9 | `Atlanta, GA` to `Denver, CO`, then again with `stop_penalty` 25 | 5 stops $401.11, then 2 stops $421.53; the second makes no routing call | Fewest dollars (stop_penalty 0), Fewer stops (stop_penalty 25) |
+| 10 | `Washington, DC` to `Richmond, VA` | 200, start priced from a Maryland station | DC to Richmond (start priced in Maryland) |
+| 11 | `Portland, OR` to `Phoenix, AZ` | 422 `no_fuel_coverage`, names the miles with no station | No stations for 500+ miles (central California) |
+| 12 | `Honolulu, HI` to `Pearl City, HI` | 422 `no_fuel_coverage`, no routing call | No fuel data (Hawaii) |
+| 13 | `Springfield` to `Houston, TX` | 400 `ambiguous_location`, lists the states | Ambiguous city |
+| 14 | `Toronto, ON`, or `43.65,-79.38` | 400 `unknown_location` (outside the USA) | Outside the USA |
+| 15 | `Chicago, IL` to `Chicago, IL` | 400 `same_location` | Same place |
+| 16 | No `destination` | 400 `invalid_input` | Missing destination |
+| 17 | `stop_penalty` 101 or `true` | 400 `invalid_input` | Penalty out of range (101) |
+| 18 | Body `{bad` | 400 `parse_error` | Body is not valid JSON |
+| 19 | Form-encoded body | 415 `unsupported_media_type` | Form body instead of JSON |
+| 20 | `GET /api/v1/plans/doesnotexist/` | 404 `not_found` | Unknown plan id |
+| 21 | Open `route.map_url` from case 1 | Map with the route and orange markers at the start and all four stops | - |
+| 22 | `GET /health/` | `{"status": "ok", "stations": 6625}` | Health |
+| 23 | More than 60 plan requests in a minute from one IP | 429 `throttled` with `Retry-After` (under Docker the count is per worker, so up to 180) | - |
+| 24 | `GET /api/plans/` (no version prefix) | 404 `not_found` as JSON, pointing to `/api/v1/plans/` | Unknown endpoint (no version prefix) |
 
 Every result above was checked against a running server. Live numbers depend on OSRM's route,
 so miles and cost can move slightly over time.
@@ -255,6 +266,7 @@ so miles and cost can move slightly over time.
   (public domain). `scripts/build_places.py` rebuilds `data/us_places.csv`.
 - US boundary: Census cartographic boundary file (1:5M), rebuilt by `scripts/build_boundary.py`.
 - Aliases: `data/place_aliases.csv`, geocoded once from OpenStreetMap Nominatim
-  (© OpenStreetMap contributors, ODbL) by `scripts/geocode_missing.py`.
+  (© OpenStreetMap contributors, ODbL) by `scripts/geocode_missing.py`. Aliases for names shared
+  by places far apart were then checked by hand against the station's highway exit.
 - Routing: [OSRM](https://project-osrm.org/) on OpenStreetMap data.
   Map tiles load in the viewer's browser, not from the API.
