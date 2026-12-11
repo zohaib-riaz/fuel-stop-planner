@@ -363,3 +363,45 @@ def test_health_check_host_is_always_allowed(monkeypatch):
     finally:
         monkeypatch.undo()
         reload(project_settings)
+
+
+def test_rate_limit_ignores_a_forged_forwarded_for(client, stations, osrm, settings):
+    settings.PLAN_RATE_LIMIT = "2/min"
+    codes = [
+        client.post(
+            URL, TRIP, content_type="application/json", HTTP_X_FORWARDED_FOR=f"10.0.0.{i}"
+        ).status_code
+        for i in range(3)
+    ]
+    assert codes == [200, 200, 429]
+
+
+def test_unknown_url_gets_the_json_error_shape(client, db):
+    r = client.get("/api/plans/")
+    assert r.status_code == 404 and r["Content-Type"] == "application/json"
+    assert r.json()["error"]["code"] == "not_found"
+    assert "/api/v1/plans/" in r.json()["error"]["message"]
+
+
+def test_negative_zero_penalty_is_the_default_plan(client, stations, osrm):
+    first = post(client, TRIP).json()
+    second = client.post(
+        URL,
+        '{"origin": "Chicago, IL", "destination": "Houston, TX", "stop_penalty": -0.0}',
+        content_type="application/json",
+    ).json()
+    assert second["plan_id"] == first["plan_id"]
+    assert str(second["summary"]["stop_penalty"]) == "0.0"
+
+
+def test_plan_detail_meta_has_the_same_fields(client, stations, osrm):
+    plan_id = post(client, TRIP).json()["plan_id"]
+    meta = client.get(f"{URL}{plan_id}/").json()["meta"]
+    assert set(meta) == {"routing_calls", "cached", "elapsed_ms"} and meta["routing_calls"] == 0
+
+
+def test_coordinate_names_keep_their_digits():
+    from planner.service import display_name
+
+    assert display_name("47.6062,-122.3321", (47.6062, -122.3321)) == "47.6062,-122.3321"
+    assert display_name({"lat": 41.0, "lng": -87.5}, (41.0, -87.5)) == "41,-87.5"

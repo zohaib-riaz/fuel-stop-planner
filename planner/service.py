@@ -26,7 +26,7 @@ def money(value):
 def display_name(raw, point):
     if isinstance(raw, str) and not COORDS.match(raw.strip()):
         return " ".join(raw.split())[:200]
-    return f"{point[0]:g},{point[1]:g}"
+    return ",".join(f"{v:.5f}".rstrip("0").rstrip(".") for v in point)
 
 
 def plan_total(plan):
