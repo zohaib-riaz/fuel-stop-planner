@@ -10,3 +10,5 @@ db.sqlite3
 postman
 tests
 docs
+.DS_Store
+.coverage

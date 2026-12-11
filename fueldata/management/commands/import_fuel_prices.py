@@ -1,6 +1,7 @@
 import csv
 import hashlib
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
@@ -21,7 +22,7 @@ class Command(BaseCommand):
 
     def handle(self, path, **options):
         try:
-            raw = open(path, "rb").read()
+            raw = Path(path).read_bytes()
         except OSError as e:
             raise CommandError(e) from e
 

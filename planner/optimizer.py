@@ -3,9 +3,10 @@
 Dynamic programming over (node, fuel on arrival), with fuel counted in tenths of a
 mile of range (a 500-mile tank has 5,001 levels). Each node either gets skipped or
 we buy up to some level g; buying costs fuel plus the node's fixed stop cost (the
-per-stop penalty and any detour). Minimizing fuel + stop costs avoids plans with a
-dozen tiny top-ups. With a zero penalty the plan is within about a cent per stop of
-the exact cheapest one; the gap comes from the 0.1-mile reserve below.
+per-stop penalty and any detour). With a zero penalty that is the cheapest fuel, which
+can mean frequent small top-ups; a penalty trades a little fuel cost for fewer stops.
+With a zero penalty the plan is within about a cent per stop of the exact cheapest
+one; the gap comes from the 0.1-mile reserve below.
 """
 
 from dataclasses import dataclass
@@ -109,7 +110,7 @@ def optimize(nodes, total_miles, tank_miles, mpg):
 
 
 def _drop_reserve_stops(nodes, bought, exact, mpg):
-    """Remove stops that only top up the 0.1-mile reserve when skipping them is cheaper.
+    """Remove stops that buy no more than two reserve units (0.2 mile) when skipping is cheaper.
 
     The skipped fuel is bought at the next stop instead, so its fill level is unchanged;
     the drop is kept only if the tank stays above empty on the way there.

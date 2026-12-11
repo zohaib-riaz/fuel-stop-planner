@@ -3,7 +3,13 @@ import csv
 import pytest
 from django.conf import settings
 
-from fueldata.places import AmbiguousPlace, LocationError, normalize_name, parse_location
+from fueldata.places import (
+    STATES,
+    AmbiguousPlace,
+    LocationError,
+    normalize_name,
+    parse_location,
+)
 
 
 def test_city_state_forms(places):
@@ -53,9 +59,9 @@ def test_coordinates_and_bounds():
 def test_station_cities_resolve(places):
     with open(settings.DATA_DIR / "fuel-prices-for-be-assessment.csv", newline="") as fh:
         pairs = {(r["City"].strip(), r["State"].strip()) for r in csv.DictReader(fh)}
-    us = [p for p in pairs if places.is_state(p[1])]
+    us = [p for p in pairs if p[1] in STATES]
     missed = [p for p in us if places.find(*p) is None]
-    assert len(missed) / len(us) < 0.01, sorted(missed)
+    assert sorted(missed) == [("Mc Alpin", "FL")]
 
 
 @pytest.mark.parametrize(

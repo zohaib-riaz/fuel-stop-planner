@@ -16,4 +16,5 @@ class PlanRequestSerializer(serializers.Serializer):
 
     def validate(self, data):
         data.setdefault("stop_penalty", settings.STOP_PENALTY_USD)
+        data["stop_penalty"] += 0.0  # -0.0 is the same plan as 0
         return data
