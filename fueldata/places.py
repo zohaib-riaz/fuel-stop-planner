@@ -77,7 +77,11 @@ def name_keys(name, keep_suffix=False):
     keys = {normalize_name(short): False}
     if keep_suffix:
         keys[normalize_name(base)] = False
-    if base != name or short != base and "-" in short or re.search(r"-.+ (County|Parish)$", short):
+    if (
+        base != name
+        or (short != base and "-" in short)
+        or re.search(r"-.+ (County|Parish)$", short)
+    ):
         keys.setdefault(normalize_name(re.split(r"[-/]", short)[0]), True)
     return keys
 
@@ -139,9 +143,6 @@ class PlaceIndex:
                     key = (row["state"], normalize_name(row["city"]))
                     self._entries[key].append((ALIAS, float(row["lat"]), float(row["lng"])))
         self._border = Border(Path(path).with_name("us_boundary.json"))
-
-    def is_state(self, code):
-        return code in STATES
 
     def find(self, city, state):
         hit = self._match(city, state)
