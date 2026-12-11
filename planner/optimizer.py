@@ -16,6 +16,8 @@ import numpy as np
 
 @dataclass(frozen=True)
 class Node:
+    """A place to buy fuel: its mile on the route, price, and the fixed cost of stopping."""
+
     mile: float
     price: float
     stop_cost: float
@@ -24,6 +26,8 @@ class Node:
 
 @dataclass(frozen=True)
 class Purchase:
+    """How much fuel to buy at a node, and what it costs."""
+
     node: Node
     gallons: float
     cost: float
@@ -31,12 +35,16 @@ class Purchase:
 
 @dataclass(frozen=True)
 class FuelPlan:
+    """All purchases for the trip, with totals."""
+
     purchases: list
     total_gallons: float
     total_cost: float
 
 
 class InfeasibleRoute(Exception):
+    """Part of the route is longer than the tank with no station."""
+
     def __init__(self, gap_start, gap_end, message=None):
         self.gap_start, self.gap_end = gap_start, gap_end
         start, end = round(gap_start, 1), round(gap_end, 1)
@@ -51,6 +59,7 @@ UNITS_PER_MILE = 10
 
 
 def optimize(nodes, total_miles, tank_miles, mpg):
+    """Cheapest purchases to finish the trip without running dry or overfilling."""
     miles = np.array([n.mile for n in nodes], dtype=float)
     exact = np.diff(np.append(miles, total_miles))
     tank = int(round(tank_miles * UNITS_PER_MILE))

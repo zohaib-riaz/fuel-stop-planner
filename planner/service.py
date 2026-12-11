@@ -1,3 +1,5 @@
+"""Builds a trip plan: route, stations near it, the cheapest fuel stops, and the totals."""
+
 import hashlib
 import time
 from decimal import ROUND_HALF_UP, Decimal
@@ -20,25 +22,30 @@ START_MAX_DISTANCE_MILES = 75
 
 
 def money(value):
+    """Round to cents."""
     return Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def display_name(raw, point):
+    """How a place is shown back in the response."""
     if isinstance(raw, str) and not COORDS.match(raw.strip()):
         return " ".join(raw.split())[:200]
     return ",".join(f"{v:.5f}".rstrip("0").rstrip(".") for v in point)
 
 
 def plan_total(plan):
+    """Total cost, as the sum of the rounded stop costs."""
     return sum((money(p.cost) for p in plan.purchases), Decimal("0.00"))
 
 
 def floor_total(plan, cheapest):
+    """The lowest the fuel alone could cost, never shown above the plan itself."""
     # Both are rounded per stop, so the floor can land a cent above a plan that is just as cheap.
     return min(plan_total(cheapest), plan_total(plan))
 
 
 def plan_key(origin, destination, stop_penalty, version):
+    """Plan id: same trip, settings and price file give the same id."""
     raw = "|".join(
         [
             f"{origin[0]:.4f},{origin[1]:.4f}",
@@ -55,10 +62,12 @@ def plan_key(origin, destination, stop_penalty, version):
 
 
 def get_plan(plan_id):
+    """A saved plan, or None."""
     return TripPlan.objects.filter(id=plan_id).values_list("body", flat=True).first()
 
 
 def build_plan(origin, destination, stop_penalty):
+    """Plan a trip from start to finish, or return the saved plan if it exists."""
     started = time.perf_counter()
     start_at, end_at = parse_location(origin), parse_location(destination)
     if np.allclose(start_at, end_at, atol=1e-3):
@@ -136,6 +145,7 @@ def build_plan(origin, destination, stop_penalty):
 
 
 def _meta(started, cached, routing_calls=0):
+    """Timing and routing-call info for the response."""
     return {
         "routing_calls": routing_calls,
         "cached": cached,
@@ -144,6 +154,7 @@ def _meta(started, cached, routing_calls=0):
 
 
 def _nearest_station(origin, stations):
+    """Closest station to a point, and how far it is."""
     if len(stations.prices) == 0:
         raise NoStationData("No fuel prices are loaded on the server.")
     dists = haversine(origin[0], origin[1], stations.lat, stations.lng)
@@ -166,6 +177,7 @@ def _start_node(origin, candidates, stations):
 
 
 def _fuel_section(plan, stations, origin, stop_penalty):
+    """The fuel_stops list and the summary for the response."""
     stops = []
     for p in plan.purchases:
         gallons, cost = round(p.gallons, 2), money(p.cost)
@@ -213,6 +225,7 @@ def _fuel_section(plan, stations, origin, stop_penalty):
 
 
 def _station(stations, idx):
+    """Name, city and location of one station."""
     return {
         "opis_id": int(stations.ids[idx]),
         "name": stations.names[idx],

@@ -1,3 +1,5 @@
+"""Turns every known failure into a clean JSON error with the right status code."""
+
 import logging
 import math
 
@@ -11,11 +13,11 @@ from planner.routing import NoRouteError, RoutingUnavailable
 
 
 class SameLocation(Exception):
-    pass
+    """Raised when origin and destination are the same place."""
 
 
 class NoStationData(Exception):
-    pass
+    """Raised when no fuel prices are loaded on the server."""
 
 
 ERRORS = [
@@ -29,6 +31,7 @@ ERRORS = [
 
 
 def error_body(code, message):
+    """The one error shape the API uses."""
     return {"error": {"code": code, "message": message}}
 
 
@@ -60,6 +63,7 @@ log = logging.getLogger(__name__)
 
 
 def handler(exc, context):
+    """DRF exception handler: known errors get their code, anything else is logged as a 500."""
     found = describe(exc)
     if found is None:
         log.exception("Unhandled error", exc_info=exc)

@@ -1,3 +1,5 @@
+"""Finds the fuel stations close to the route and their mile marker along it."""
+
 from dataclasses import dataclass
 
 import numpy as np
@@ -8,12 +10,15 @@ from planner.geo import chord, densify, haversine, to_xyz
 
 @dataclass(frozen=True)
 class Candidate:
+    """A station near the route: which one, at what mile, and how far off the road."""
+
     index: int
     mile: float
     offset_miles: float
 
 
 def stations_along(route, stations, corridor_miles):
+    """Stations within corridor_miles of the route, sorted by mile."""
     if len(stations.prices) == 0:
         return []
     dense, cum = densify(route.points)

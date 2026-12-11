@@ -1,7 +1,11 @@
+"""Saved plans and saved routes, so repeat requests skip the work."""
+
 from django.db import models
 
 
 class TripPlan(models.Model):
+    """A finished plan, stored by its id."""
+
     id = models.CharField(primary_key=True, max_length=40)
     origin = models.CharField(max_length=200)
     destination = models.CharField(max_length=200)
@@ -14,6 +18,8 @@ class TripPlan(models.Model):
 
 
 class StoredRoute(models.Model):
+    """An OSRM route, stored by start and finish so it's only fetched once."""
+
     id = models.CharField(primary_key=True, max_length=40)
     distance_miles = models.FloatField()
     duration_hours = models.FloatField()
